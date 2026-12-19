@@ -12,14 +12,14 @@ Python ≥ 3.14 (das Gate prüft auf 3.15).
 Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Repo, in einer Version `vX.Y.Z`:
 
 ```sh
-uv add "python-service-kit @ git+ssh://git@github.com/ingogascher/python-service-kit.git@v0.1.0"
+uv add "python-service-kit @ git+https://github.com/ingogascher/python-service-kit.git@v0.1.1"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit @ git+ssh://git@github.com/ingogascher/python-service-kit.git@v0.1.0",
+    "python-service-kit @ git+https://github.com/ingogascher/python-service-kit.git@v0.1.1",
 ]
 ```
 
@@ -47,4 +47,4 @@ Die Schritte: `lint` (ruff check und format, `uv lock --check`, hadolint), `type
 Ändert sich `pyproject.toml`, scheitert `make dev-up` an `uv sync --locked`, bis `make lock` `uv.lock` nachgezogen
 hat; danach baut das nächste `make quality` den Dev-Container neu.
 
-Die CI (`.github/workflows/ci.yml`) fährt `make quality-ci` und startet nur von Hand.
+Die CI (`.github/workflows/ci.yml`) fährt `make quality-ci` beim Versions-Tag (`v*`) und von Hand.
