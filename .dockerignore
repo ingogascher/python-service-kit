@@ -1,0 +1,2 @@
+# Die Dev-Stufe kopiert nichts aus dem Arbeitsbaum (Quellen per Bind-Mount): der Build-Kontext bleibt leer.
+*
