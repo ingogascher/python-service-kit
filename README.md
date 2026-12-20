@@ -2,25 +2,81 @@
 
 Python-Paket `python-service-kit` (Import `python_service_kit`) mit den Bausteinen der Python-Services aus den
 Microservice-Projekten von `my-claude-template` — das Python-Gegenstück zu `go-service-kit` und `php-service-kit`.
-Geplant: Observability (Log-Vertrag), Token-Prüfung über JWKS, Messaging (pika) und Vertragshelfer. Bisher steht nur
-das Gerüst: das Paket ohne eigene Bausteine. Lizenz: MIT (`LICENSE`).
+Bausteine: die Token-Prüfung (`python_service_kit.auth`) und ihre FastAPI-Abhängigkeit (`python_service_kit.fastapi`).
+Geplant: Observability (Log-Vertrag), Schlüssel über JWKS, Messaging (pika) und Vertragshelfer. Lizenz: MIT (`LICENSE`).
 
 Python ≥ 3.14 (das Gate prüft auf 3.15).
 
 ## Einbinden
 
-Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Repo, in einer Version `vX.Y.Z`:
+Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Repo, in einer Version `vX.Y.Z`. Mit
+dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeit mit; ohne ihn nur PyJWT (mit Kryptografie):
 
 ```sh
-uv add "python-service-kit @ git+https://github.com/ingogascher/python-service-kit.git@v0.1.1"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.2.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit @ git+https://github.com/ingogascher/python-service-kit.git@v0.1.1",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.2.0",
 ]
+```
+
+Ein Service ohne FastAPI (etwa ein Crawler) lässt `[fastapi]` weg.
+
+## Token-Prüfung
+
+`TokenVerifier` prüft das Token des Auth-Service: ein mit EdDSA (Ed25519) signiertes JWT mit `exp`, `iss` und `sub`.
+Eingestellt wird sie mit dem öffentlichen Schlüssel des Auth-Service (Base64, DER — aus der Umgebung des Service, kein
+Aufruf des Auth-Service) und dem Aussteller. Ist der Schlüssel kein Base64, kein DER oder kein Ed25519-Schlüssel,
+scheitert schon das Einrichten mit `ValueError`.
+
+```python
+import os
+
+from python_service_kit.auth import InvalidToken, TokenVerifier
+
+verifier = TokenVerifier(os.environ["AUTH_JWT_PUBLIC_KEY"], os.environ["AUTH_JWT_ISSUER"])
+try:
+    user = verifier.verify(token)  # User(id=…, name=…)
+except InvalidToken:
+    ...  # abgelehnt
+```
+
+`verify` liefert den Benutzer: `id` aus `sub`, `name` aus `name`. Es wirft `InvalidToken`, wenn das Token fehlt, die
+Signatur nicht passt, es nicht mit EdDSA signiert ist, der Aussteller ein anderer ist, `exp`, `iss` oder `sub` fehlen,
+`sub` keine kanonische Kennung ist (UUID in Kleinbuchstaben, nicht die Null-UUID; `is_canonical_id`) oder `name`
+fehlt oder leer ist. Ein Token, das höchstens 30 Sekunden abgelaufen ist (`EXPIRY_LEEWAY_SECONDS`), gilt noch — es
+kann auf dem Weg vom Gateway ablaufen, erneuern kann nur das Gateway.
+
+Das Modul `python_service_kit.auth` importiert kein FastAPI.
+
+### FastAPI
+
+Mit dem Zusatz `[fastapi]`: `current_user` ist eine FastAPI-Abhängigkeit, die den Benutzer der Anfrage aus dem Cookie
+`auth_token` (`TOKEN_COOKIE`) liefert und sonst mit 401 antwortet. Sie prüft mit der `TokenVerifier`, die der
+Service beim Einrichten seiner App in `app.state.verifier` hinterlegt:
+
+```python
+from typing import Annotated
+
+from fastapi import Depends, FastAPI
+
+from python_service_kit.auth import TokenVerifier, User
+from python_service_kit.fastapi import current_user
+
+
+def create_app(verifier: TokenVerifier) -> FastAPI:
+    app = FastAPI()
+    app.state.verifier = verifier
+
+    @app.get("/me")
+    def me(user: Annotated[User, Depends(current_user)]) -> dict[str, str]:
+        return {"id": user.id, "name": user.name}
+
+    return app
 ```
 
 ## Quality Gate
