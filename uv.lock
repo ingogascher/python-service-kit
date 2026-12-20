@@ -1143,6 +1143,14 @@ wheels = [
 name = "python-service-kit"
 version = "0.1.1"
 source = { editable = "." }
+dependencies = [
+    { name = "pyjwt", extra = ["crypto"] },
+]
+
+[package.optional-dependencies]
+fastapi = [
+    { name = "fastapi" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1150,7 +1158,6 @@ dev = [
     { name = "httpx2" },
     { name = "mypy" },
     { name = "pip-audit" },
-    { name = "pyjwt", extra = ["crypto"] },
     { name = "pylint" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1160,6 +1167,11 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [
+    { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.168.3" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
+]
+provides-extras = ["fastapi"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1167,7 +1179,6 @@ dev = [
     { name = "httpx2", specifier = "==2.18.1" },
     { name = "mypy", specifier = "==2.5.0" },
     { name = "pip-audit", specifier = "==2.10.1" },
-    { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
     { name = "pylint", specifier = "==4.2.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-cov", specifier = "==7.1.0" },

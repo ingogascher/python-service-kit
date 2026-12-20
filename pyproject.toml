@@ -11,13 +11,19 @@ license = "MIT"
 license-files = ["LICENSE"]
 # 3.14 bleibt zugelassen: der crawler in my-entertainment läuft auf 3.14 (Twisted); das Gate prüft auf 3.15.
 requires-python = ">=3.14"
-dependencies = []
+# Die Token-Prüfung (python_service_kit.auth) braucht nur PyJWT mit Kryptografie, mindestens in der Version der Quelle
+# (user-data-service in my-entertainment).
+dependencies = ["pyjwt[crypto]>=2.15.1"]
+
+# Die FastAPI-Abhängigkeit (python_service_kit.fastapi) nur mit dem Zusatz: python-service-kit[fastapi].
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.168.3"]
 
 # Die Werkzeuge des Gates: nur im Dev-Container (uv sync), nie in einem Service, der das Kit einbindet.
-# Dieselben Versionen wie user-data-service in my-entertainment.
+# Dieselben Versionen wie user-data-service in my-entertainment; fastapi und httpx2 für die Tests der
+# FastAPI-Abhängigkeit (Starlettes TestClient nutzt httpx2).
 [dependency-groups]
 dev = [
-    "pyjwt[crypto]==2.15.1",
     "fastapi==0.168.3",
     "httpx2==2.18.1",
     "pytest==9.2.0",
