@@ -4,15 +4,15 @@
 # Bibliothek — es gibt kein ausgeliefertes Image. Dieselben Versionen wie user-data-service in my-entertainment
 # (Python, Werkzeuge); Binärdateien mit Prüfsumme, uv mit Digest.
 FROM python:3.15.3-slim-trixie AS dev
-ARG HADOLINT_VERSION=2.17.0
-ARG HADOLINT_SHA256=f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3
-ARG GITLEAKS_VERSION=8.30.1
-ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 # Jede Stufe aus einem fremden Image aktualisiert zuerst alle Systempakete, nicht erst mit dem nächsten Basis-Image.
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl git \
     && rm -rf /var/lib/apt/lists/*
+ARG HADOLINT_VERSION=2.17.0
+ARG HADOLINT_SHA256=f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3
+ARG GITLEAKS_VERSION=8.30.1
+ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN curl -fsSL -o /usr/local/bin/hadolint \
         "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" \

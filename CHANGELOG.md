@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 — 2026-12-20
+
+- Dev-Container (`Dockerfile`): das Aktualisieren der Systempakete ist wieder die erste Anweisung nach `FROM`; die
+  `ARG`-Zeilen stehen danach (Prüfung der Systempakete aus my-claude-template, `pruefe-systempakete.sh`).
+
 ## 0.2.0 — 2026-12-20
 
 - Token-Prüfung (`python_service_kit.auth`): `TokenVerifier` prüft das Token des Auth-Service (EdDSA/Ed25519, Pflicht
