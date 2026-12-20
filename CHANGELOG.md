@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 — 2026-12-20
+
+- Dev-Container, Image und Builder tragen die Kennung des Clones im Namen
+  (`python-service-kit-<kennung>-…`, Kennung: 8 Zeichen sha256 über den Pfad des Clones; `make test-namen`). Zwei Clones auf
+  einem Host teilen nichts mehr (Vorhaben 044 der Workbench). Werte von der Befehlszeile gehen weiter vor. Der uv-Cache (`python-service-kit-uv`) bleibt je Kit geteilt.
+
+### Umstieg
+Einmalig die Reste unter den alten festen Namen entfernen (fehlt einer, überspringen):
+
+```sh
+docker rm -f python-service-kit-dev
+docker rmi python-service-kit-build
+docker buildx rm bau-python-service-kit
+```
+
+Wird ein Clone verschoben, ändert sich seine Kennung; die alten Reste findet `docker ps -a --filter name=python-service-kit-`.
+
 ## 0.2.1 — 2026-12-20
 
 - Dev-Container (`Dockerfile`): das Aktualisieren der Systempakete ist wieder die erste Anweisung nach `FROM`; die

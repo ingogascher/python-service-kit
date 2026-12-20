@@ -89,6 +89,7 @@ Alles läuft im Dev-Container (`make dev-up` baut ihn und installiert die Abhän
 | `make quality` | komplettes Gate: cs → audit → tests — vor jedem Push und jedem Tag |
 | `make quality-ci` | dasselbe Gate wie in der CI: veraltete Abhängigkeiten warnen nur |
 | `make cs-fast` | schnelle Prüfung ohne Typprüfung und Tests (lint, complexity, duplication) |
+| `make test-namen` | Namen je Clone: alles, was `make` anlegt, trägt die Kennung des Clones (ohne Container) |
 | `make format` | Lint-Befunde und Format korrigieren (ruff) |
 | `make lock` | `uv.lock` nach einer Änderung an `pyproject.toml` nachziehen (bei laufendem Dev-Container) |
 | `make update` | alle Abhängigkeiten auf die neuesten erlaubten Versionen heben |
