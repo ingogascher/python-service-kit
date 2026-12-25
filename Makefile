@@ -118,7 +118,7 @@ test-integration:
 	$(call entfaellt,noch kein Messaging — der Wegwerf-Broker kommt mit dem Vorhaben dazu)
 
 test-contract:
-	$(call entfaellt,noch keine Events und kein Vertrag)
+	$(call entfaellt,noch keine Events; der Vertrag mit dem Auth-Service läuft in test-unit (tests/test_contract.py))
 
 test-e2e:
 	$(call entfaellt,Bibliothek ohne laufende Anwendung)

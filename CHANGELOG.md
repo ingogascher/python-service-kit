@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 — 2026-12-25
+
+Die Token-Prüfung passt zu Gateway und Auth-Service von my-claude-template ab v3.0.0 und folgt den Regeln von
+`tokencheck` aus go-service-kit (Vorhaben 055 der Workbench).
+
+- **Inkompatibel:** `TokenVerifier` holt die öffentlichen Schlüssel vom Auth-Service (`/.well-known/jwks.json`, Modul
+  `python_service_kit.jwks`) statt eines festen Schlüssels; neu `TokenVerifier.from_env`. Ein Token braucht eine bekannte
+  Schlüssel-ID, eine Sitzung (`sid`) und eine Rolle aus dem Rollensatz (Vorgabe `admin`, `user`, `guest`).
+- **Inkompatibel:** `current_user` liest das Token nur noch aus dem Header `Authorization: Bearer`; `TOKEN_COOKIE`
+  entfällt.
+- `User` nennt dazu `role` und `session_id`.
+- Neuer Fehler `KeysUnavailable`, wenn kein Schlüssel bekannt ist; `current_user` antwortet dann mit 503.
+- Neue FastAPI-Abhängigkeit `require_roles(…)`: ein Weg nur für genannte Rollen, sonst 403.
+
+### Umstieg vom festen Schlüssel
+1. `TokenVerifier(os.environ["AUTH_JWT_PUBLIC_KEY"], os.environ["AUTH_JWT_ISSUER"])` durch
+   `TokenVerifier.from_env(os.environ)` ersetzen, bei eigenen Rollen mit `roles=(…)`.
+2. In Compose und `.env` `AUTH_JWT_PUBLIC_KEY` und `AUTH_JWT_ISSUER` streichen. `AUTH_SERVICE_URL` und
+   `AUTH_TOKEN_ISSUER` nur setzen, wenn sie von `http://auth-service:8080` und `auth-service` abweichen; der Service
+   muss den Auth-Service im internen Netz erreichen.
+3. Wer `verify` selbst aufruft, behandelt auch `KeysUnavailable` (nicht prüfbar, kein abgelehntes Token).
+4. Anfragen am Gateway vorbei (Tests, Werkzeuge) schicken `Authorization: Bearer <token>` statt des Cookies `auth_token`.
+
 ## 0.3.0 — 2026-12-20
 
 - Dev-Container, Image und Builder tragen die Kennung des Clones im Namen
