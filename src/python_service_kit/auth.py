@@ -1,6 +1,7 @@
 """Token-Prüfung: wer fragt — der Benutzer, den das geprüfte Token des Auth-Service nennt (Vorhaben 036, 055).
 
-Dieselben Regeln wie der Go-Baustein `tokencheck` aus go-service-kit, außer dem Spielraum beim Ablauf. Ohne
+Dieselben Regeln wie der Go-Baustein `tokencheck` aus go-service-kit, außer dem Spielraum beim Ablauf; dazu
+überspringt das Holen einen fehlerhaften Eintrag der Schlüsselliste, statt sie ganz zu verwerfen. Ohne
 FastAPI: die Abhängigkeiten für FastAPI liegen in `python_service_kit.fastapi` (Zusatz `[fastapi]`).
 """
 

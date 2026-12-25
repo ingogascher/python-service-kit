@@ -1,7 +1,7 @@
 #!/bin/sh
 # Direkte Abhängigkeiten (samt Werkzeugen des Gates), von denen es eine neuere Version gibt, die mindestens so alt ist
 # wie MIN_AGE — Schutz vor frisch kompromittierten Releases, dieselbe Regel wie in den Service-Vorlagen.
-# Läuft im Dev-Container (Makefile, outdated). Exit 1: es gibt welche; scheitert uv, scheitert auch dieses Skript.
+# Läuft im Dev-Container (Makefile, outdated). Exit 1: es gibt welche; scheitert uv, endet es mit Exit 2.
 #
 # `uv tree --outdated` kennt nur die direkten, beachtet das Alter aber nicht; `uv pip list --outdated` umgekehrt.
 set -eu

@@ -36,6 +36,10 @@ dev = [
     "pip-audit==2.10.1",
 ]
 
+# Auch `make update` nimmt nur Versionen, die mindestens sieben Tage alt sind (Schutz vor frisch kompromittierten Releases).
+[tool.uv]
+exclude-newer = "7 days"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

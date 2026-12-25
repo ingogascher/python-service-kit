@@ -14,7 +14,7 @@ Die Token-Prüfung passt zu Gateway und Auth-Service von my-claude-template ab v
 - Neuer Fehler `KeysUnavailable`, wenn kein Schlüssel bekannt ist; `current_user` antwortet dann mit 503.
 - Neue FastAPI-Abhängigkeit `require_roles(…)`: ein Weg nur für genannte Rollen, sonst 403.
 - Gate: `secrets` prüft die Historie auch in einem Submodul (bisher null Commits, trotzdem grün); `outdated` meldet eine
-  neuere Version erst ab sieben Tagen Alter.
+  neuere Version erst ab sieben Tagen Alter, und `make update` nimmt nur solche.
 
 ### Umstieg vom festen Schlüssel
 1. `TokenVerifier(os.environ["AUTH_JWT_PUBLIC_KEY"], os.environ["AUTH_JWT_ISSUER"])` durch
@@ -22,7 +22,8 @@ Die Token-Prüfung passt zu Gateway und Auth-Service von my-claude-template ab v
 2. In Compose und `.env` `AUTH_JWT_PUBLIC_KEY` und `AUTH_JWT_ISSUER` streichen. `AUTH_SERVICE_URL` und
    `AUTH_TOKEN_ISSUER` nur setzen, wenn sie von `http://auth-service:8080` und `auth-service` abweichen; der Service
    muss den Auth-Service im internen Netz erreichen.
-3. Wer `verify` selbst aufruft, behandelt auch `KeysUnavailable` (nicht prüfbar, kein abgelehntes Token).
+3. Wer `verify` selbst aufruft, behandelt auch `KeysUnavailable` (nicht prüfbar, kein abgelehntes Token). Wer `User`
+   selbst baut (etwa in Tests), gibt auch `role` und `session_id` an.
 4. Anfragen am Gateway vorbei (Tests, Werkzeuge) schicken `Authorization: Bearer <token>` statt des Cookies `auth_token`.
 
 ## 0.3.0 — 2026-12-20

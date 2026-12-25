@@ -106,8 +106,10 @@ secrets: dev-ensure ## gitleaks über die ganze Git-Historie; ohne lesbare Histo
 
 # Braucht das Netz. Eine neuere Version zählt erst, wenn sie mindestens sieben Tage alt ist; in der CI (GATE_CI) nur Warnung.
 outdated: dev-ensure ## Direkte Abhängigkeiten hinter der neuesten Version ab sieben Tagen (scripts/outdated.sh)
-	@$(DEV_EXEC) scripts/outdated.sh \
-		|| { [ "$(GATE_CI)" = 1 ] && echo "Warnung: veraltete Abhängigkeiten (CI)" >&2; }
+	@$(DEV_EXEC) scripts/outdated.sh; status=$$?; \
+		if [ $$status -eq 1 ] && [ "$(GATE_CI)" = 1 ]; then \
+			echo "Warnung: veraltete Abhängigkeiten (CI)" >&2; exit 0; \
+		fi; exit $$status
 
 # --- Tests: offline und deterministisch; die Suite läuft je Gate einmal, coverage liest diesen Lauf ----------
 

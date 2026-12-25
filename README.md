@@ -30,7 +30,8 @@ Ein Service ohne FastAPI (etwa ein Crawler) lässt `[fastapi]` weg.
 ## Token-Prüfung
 
 `TokenVerifier` prüft das Token des Auth-Service (ein mit EdDSA signiertes JWT) nach denselben Regeln wie `tokencheck`
-aus `go-service-kit`; nur der Spielraum beim Ablauf kommt dazu. Die öffentlichen Schlüssel holt sie selbst vom
+aus `go-service-kit`, mit zwei Unterschieden: ein Spielraum beim Ablauf, und ein fehlerhafter Eintrag in der Liste der
+Schlüssel wird übersprungen, statt die ganze Liste zu verwerfen. Die öffentlichen Schlüssel holt sie selbst vom
 Auth-Service, einen fest eingestellten Schlüssel gibt es nicht.
 
 ### Einrichten
