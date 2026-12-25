@@ -29,6 +29,10 @@ ENSURE_BUILDER := docker buildx inspect $(BUILDER) >/dev/null 2>&1 \
 BUILD := docker buildx build --builder $(BUILDER) --load --no-cache --pull
 FREE_BUILD_CACHE := docker buildx prune --builder $(BUILDER) -af >/dev/null || echo "Warnung: Build-Cache nicht geleert" >&2
 LABEL_DEV := --label dev-umgebung.projekt=python-service-kit
+# Das Git-Verzeichnis des Clones, nur lesend: Bei einem Submodul liegt es außerhalb des Arbeitsbaums; ohne es fände
+# gitleaks null Commits und endete trotzdem mit Exit 0.
+GIT_MOUNT = $(shell dir=$$(git rev-parse --absolute-git-dir 2>/dev/null) && echo "-v '$$dir':/gitdir:ro")
+GIT_EXEC := docker exec -e GIT_DIR=/gitdir -e GIT_WORK_TREE=/app $(DEV_CONTAINER)
 # Woraus die Dev-Umgebung entsteht: Dockerfile und pyproject.toml/uv.lock (dev-up installiert .venv/ daraus).
 # Ihr Hash ist ein Label des Dev-Images; dev-ensure baut neu, wenn der laufende Container ein anderes trägt — so läuft
 # keine Prüfung auf einem Image oder .venv/, das älter ist als Dockerfile oder Abhängigkeiten.
@@ -95,13 +99,14 @@ deps-audit: dev-ensure ## Bekannte Lücken der Abhängigkeiten aus uv.lock (pip-
 	$(DEV_EXEC) sh -c 'uv export --frozen --no-emit-project --format requirements-txt \
 		| pip-audit --disable-pip --require-hashes -r /dev/stdin'
 
-secrets: dev-ensure ## gitleaks über die ganze Git-Historie
-	$(DEV_EXEC) gitleaks git . --no-banner --redact
+secrets: dev-ensure ## gitleaks über die ganze Git-Historie; ohne lesbare Historie rot
+	@$(GIT_EXEC) git rev-parse --verify -q HEAD >/dev/null \
+		|| { echo "secrets: keine lesbare Git-Historie im Dev-Container (/gitdir) — make dev-up" >&2; exit 1; }
+	$(GIT_EXEC) gitleaks git /app --no-banner --redact
 
-# Braucht das Netz. Rot, sobald uv tree eine direkte Abhängigkeit mit neuerer Version nennt; in der CI (GATE_CI)
-# nur Warnung.
-outdated: dev-ensure ## Direkte Abhängigkeiten hinter der neuesten Version (uv tree --outdated)
-	@! $(UV) tree --frozen --outdated --depth 1 | grep 'latest:' \
+# Braucht das Netz. Eine neuere Version zählt erst, wenn sie mindestens sieben Tage alt ist; in der CI (GATE_CI) nur Warnung.
+outdated: dev-ensure ## Direkte Abhängigkeiten hinter der neuesten Version ab sieben Tagen (scripts/outdated.sh)
+	@$(DEV_EXEC) scripts/outdated.sh \
 		|| { [ "$(GATE_CI)" = 1 ] && echo "Warnung: veraltete Abhängigkeiten (CI)" >&2; }
 
 # --- Tests: offline und deterministisch; die Suite läuft je Gate einmal, coverage liest diesen Lauf ----------
@@ -153,7 +158,7 @@ dev-up: ## Dev-Container bauen und (neu) starten, Abhängigkeiten aus uv.lock in
 	docker volume create $(LABEL_DEV) $(UV_VOLUME) >/dev/null
 	docker run -d --name $(DEV_CONTAINER) --memory=$(DEV_MEMORY) --security-opt no-new-privileges $(LABEL_DEV) \
 		--user "$$(id -u):$$(id -g)" -e HOME=/tmp -v $(UV_VOLUME):/uv-cache \
-		-v "$(CURDIR)":/app -w /app $(DEV_IMAGE) sleep infinity
+		$(GIT_MOUNT) -v "$(CURDIR)":/app -w /app $(DEV_IMAGE) sleep infinity
 	@before='$(DEV_IMAGE_BEFORE)'; now=$$(docker image inspect -f '{{.Id}}' $(DEV_IMAGE)); \
 		if [ -n "$$before" ] && [ "$$before" != "$$now" ]; then \
 			docker rmi "$$before" >/dev/null && echo "vorheriges Dev-Image $$before entfernt" \

@@ -140,7 +140,7 @@ Alles läuft im Dev-Container (`make dev-up` baut ihn und installiert die Abhän
 
 Die Schritte: `lint` (ruff check und format, `uv lock --check`, hadolint), `typecheck` (mypy strict), `complexity`
 (xenon), `dead-code` (vulture), `duplication` (pylint duplicate-code), `deps-audit` (pip-audit über `uv.lock`),
-`secrets` (gitleaks über die Historie), `outdated` (`uv tree --outdated`), `test-unit` (pytest mit Abdeckung),
+`secrets` (gitleaks über die Historie), `outdated` (`scripts/outdated.sh`: neuere Versionen ab sieben Tagen Alter), `test-unit` (pytest mit Abdeckung),
 `coverage` (Untergrenze `fail_under` in `pyproject.toml`). `architecture`, `policy`, `test-integration`,
 `test-contract` und `test-e2e` entfallen vorerst; `make` nennt je den Grund.
 
