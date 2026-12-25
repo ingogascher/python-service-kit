@@ -4,21 +4,39 @@ Der Service hinterlegt seine `TokenVerifier` beim Einrichten der App in `app.sta
 """
 
 from collections.abc import Callable
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from python_service_kit.auth import User
+from python_service_kit.auth import InvalidToken, KeysUnavailable, TokenVerifier, User
+
+# Ohne eigene Antwort (auto_error): fehlt das Token, antwortet current_user wie bei jedem ungültigen.
+_bearer = HTTPBearer(bearerFormat="JWT", auto_error=False)
 
 
-def current_user(request: Request) -> User:
-    """FastAPI-Abhängigkeit: der Benutzer dieser Anfrage aus dem Header `Authorization: Bearer`."""
-    raise NotImplementedError
+def current_user(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
+) -> User:
+    """FastAPI-Abhängigkeit: der Benutzer dieser Anfrage aus dem Header `Authorization: Bearer`.
+
+    Sonst 401; 503, solange kein Schlüssel des Auth-Service bekannt ist.
+    """
+    verifier: TokenVerifier = request.app.state.verifier
+    try:
+        return verifier.verify(credentials.credentials if credentials else None)
+    except InvalidToken as error:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "authentication required") from error
+    except KeysUnavailable as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "token keys unavailable") from error
 
 
-def require_roles(*roles: str) -> Callable[[Request], User]:
-    """FastAPI-Abhängigkeit für einen Weg, den nur diese Rollen aufrufen dürfen; liefert den Benutzer."""
+def require_roles(*roles: str) -> Callable[[User], User]:
+    """FastAPI-Abhängigkeit für einen Weg nur für diese Rollen; liefert den Benutzer, sonst 403."""
 
-    def user_with_role(request: Request) -> User:
-        raise NotImplementedError
+    def user_with_role(user: Annotated[User, Depends(current_user)]) -> User:
+        if user.role not in roles:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "role not allowed")
+        return user
 
     return user_with_role

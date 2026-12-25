@@ -2,25 +2,26 @@
 
 Python-Paket `python-service-kit` (Import `python_service_kit`) mit den Bausteinen der Python-Services aus den
 Microservice-Projekten von `my-claude-template` — das Python-Gegenstück zu `go-service-kit` und `php-service-kit`.
-Bausteine: die Token-Prüfung (`python_service_kit.auth`) und ihre FastAPI-Abhängigkeit (`python_service_kit.fastapi`).
-Geplant: Observability (Log-Vertrag), Schlüssel über JWKS, Messaging (pika) und Vertragshelfer. Lizenz: MIT (`LICENSE`).
+Bausteine: die Token-Prüfung (`python_service_kit.auth`) mit den Schlüsseln des Auth-Service (`python_service_kit.jwks`)
+und ihre FastAPI-Abhängigkeiten (`python_service_kit.fastapi`). Geplant: Observability (Log-Vertrag), Messaging (pika)
+und Vertragshelfer. Lizenz: MIT (`LICENSE`).
 
 Python ≥ 3.14 (das Gate prüft auf 3.15).
 
 ## Einbinden
 
 Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Repo, in einer Version `vX.Y.Z`. Mit
-dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeit mit; ohne ihn nur PyJWT (mit Kryptografie):
+dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie):
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.2.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.4.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.2.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.4.0",
 ]
 ```
 
@@ -28,36 +29,63 @@ Ein Service ohne FastAPI (etwa ein Crawler) lässt `[fastapi]` weg.
 
 ## Token-Prüfung
 
-`TokenVerifier` prüft das Token des Auth-Service: ein mit EdDSA (Ed25519) signiertes JWT mit `exp`, `iss` und `sub`.
-Eingestellt wird sie mit dem öffentlichen Schlüssel des Auth-Service (Base64, DER — aus der Umgebung des Service, kein
-Aufruf des Auth-Service) und dem Aussteller. Ist der Schlüssel kein Base64, kein DER oder kein Ed25519-Schlüssel,
-scheitert schon das Einrichten mit `ValueError`.
+`TokenVerifier` prüft das Token des Auth-Service (ein mit EdDSA signiertes JWT) nach denselben Regeln wie `tokencheck`
+aus `go-service-kit`; nur der Spielraum beim Ablauf kommt dazu. Die öffentlichen Schlüssel holt sie selbst vom
+Auth-Service, einen fest eingestellten Schlüssel gibt es nicht.
+
+### Einrichten
 
 ```python
 import os
 
-from python_service_kit.auth import InvalidToken, TokenVerifier
+from python_service_kit.auth import InvalidToken, KeysUnavailable, TokenVerifier
 
-verifier = TokenVerifier(os.environ["AUTH_JWT_PUBLIC_KEY"], os.environ["AUTH_JWT_ISSUER"])
+verifier = TokenVerifier.from_env(os.environ)
 try:
-    user = verifier.verify(token)  # User(id=…, name=…)
+    user = verifier.verify(token)  # User(id=…, name=…, role=…, session_id=…)
 except InvalidToken:
     ...  # abgelehnt
+except KeysUnavailable:
+    ...  # nicht prüfbar: noch kein Schlüssel des Auth-Service bekannt
 ```
 
-`verify` liefert den Benutzer: `id` aus `sub`, `name` aus `name`. Es wirft `InvalidToken`, wenn das Token fehlt, die
-Signatur nicht passt, es nicht mit EdDSA signiert ist, der Aussteller ein anderer ist, `exp`, `iss` oder `sub` fehlen,
-`sub` keine kanonische Kennung ist (UUID in Kleinbuchstaben, nicht die Null-UUID; `is_canonical_id`) oder `name`
-fehlt oder leer ist. Ein Token, das höchstens 30 Sekunden abgelaufen ist (`EXPIRY_LEEWAY_SECONDS`), gilt noch — es
-kann auf dem Weg vom Gateway ablaufen, erneuern kann nur das Gateway.
+| Variable | Bedeutung | Vorgabe (fehlt oder leer) |
+|---|---|---|
+| `AUTH_SERVICE_URL` | Adresse des Auth-Service; die Schlüssel kommen von `/.well-known/jwks.json` darunter | `http://auth-service:8080` |
+| `AUTH_TOKEN_ISSUER` | Aussteller der Tokens | `auth-service` |
 
-Das Modul `python_service_kit.auth` importiert kein FastAPI.
+`from_env` ruft den Auth-Service nicht auf: Der Service startet auch ohne ihn. Je Prozess genügt eine `TokenVerifier`;
+Threads dürfen sie sich teilen.
+
+**Schlüssel.** Geholt wird beim ersten Token, danach spätestens nach 5 Minuten neu und bei einer unbekannten
+Schlüssel-ID höchstens einmal je Minute; ein neuer Schlüssel des Auth-Service gilt so nach spätestens einer Minute ohne
+Neustart. Scheitert das Holen (keine Antwort nach 5 Sekunden, kein brauchbarer Schlüssel), steht eine Warnung im Log,
+und die bekannten Schlüssel gelten weiter. Ist keiner bekannt, wirft `verify` `KeysUnavailable` und versucht es
+höchstens einmal je Sekunde.
+
+**Benutzer.** `id` aus `sub`, `name`, `role` und `session_id` aus `sid`. `verify` wirft `InvalidToken`, wenn das Token
+fehlt, die Signatur nicht passt oder nicht EdDSA ist, die Schlüssel-ID (`kid`) fehlt oder unbekannt ist, der Aussteller
+ein anderer ist, `exp`, `iss`, `sub`, `name`, `role` oder `sid` fehlen, `sub` keine kanonische Kennung ist (UUID in
+Kleinbuchstaben, nicht die Null-UUID; `is_canonical_id`) oder die Rolle nicht zum Rollensatz gehört. Ein Token, das
+höchstens 30 Sekunden abgelaufen ist (`EXPIRY_LEEWAY_SECONDS`), gilt noch — es kann auf dem Weg vom Gateway ablaufen,
+erneuern kann nur das Gateway.
+
+Die Module `python_service_kit.auth` und `python_service_kit.jwks` importieren kein FastAPI.
+
+### Eigener Rollensatz
+
+Ohne Angabe gilt `admin`, `user`, `guest` (`DEFAULT_ROLES`). Ein Projekt mit eigenen Rollen nennt denselben Satz wie in
+Gateway und Auth-Service; er ersetzt die Vorgabe:
+
+```python
+verifier = TokenVerifier.from_env(os.environ, roles=("admin", "editor"))
+```
 
 ### FastAPI
 
-Mit dem Zusatz `[fastapi]`: `current_user` ist eine FastAPI-Abhängigkeit, die den Benutzer der Anfrage aus dem Cookie
-`auth_token` (`TOKEN_COOKIE`) liefert und sonst mit 401 antwortet. Sie prüft mit der `TokenVerifier`, die der
-Service beim Einrichten seiner App in `app.state.verifier` hinterlegt:
+Mit dem Zusatz `[fastapi]`. Beide Abhängigkeiten prüfen mit der `TokenVerifier`, die der Service beim Einrichten seiner
+App in `app.state.verifier` hinterlegt, und liefern den Benutzer: `current_user` für jeden angemeldeten,
+`require_roles(…)` nur für die genannten Rollen.
 
 ```python
 from typing import Annotated
@@ -65,7 +93,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI
 
 from python_service_kit.auth import TokenVerifier, User
-from python_service_kit.fastapi import current_user
+from python_service_kit.fastapi import current_user, require_roles
 
 
 def create_app(verifier: TokenVerifier) -> FastAPI:
@@ -74,10 +102,25 @@ def create_app(verifier: TokenVerifier) -> FastAPI:
 
     @app.get("/me")
     def me(user: Annotated[User, Depends(current_user)]) -> dict[str, str]:
-        return {"id": user.id, "name": user.name}
+        return {"id": user.id, "name": user.name, "role": user.role}
+
+    @app.delete("/entries")
+    def clear(user: Annotated[User, Depends(require_roles("admin"))]) -> dict[str, str]:
+        return {"cleared_by": user.name}
 
     return app
 ```
+
+Das Token kommt nur aus dem Header `Authorization: Bearer <token>`, den das Gateway setzt; ein Cookie zählt nicht.
+
+| Antwort | Wann | Inhalt |
+|---|---|---|
+| 401 | kein `Bearer`-Token, oder es ist abgelehnt | `{"detail": "authentication required"}` |
+| 403 | die Rolle des Benutzers ist für den Weg nicht genannt | `{"detail": "role not allowed"}` |
+| 503 | noch kein Schlüssel des Auth-Service bekannt | `{"detail": "token keys unavailable"}` |
+
+Das ist die Fehlerform von FastAPI, nicht die des Gateways (`{"error": …}`). Nennt ein Weg nur Rollen außerhalb des
+Rollensatzes, antwortet er jedem Angemeldeten mit 403.
 
 ## Quality Gate
 
