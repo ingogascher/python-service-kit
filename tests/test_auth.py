@@ -1,21 +1,23 @@
-"""Token-Prüfung ohne FastAPI (036 S-001 bis S-004)."""
+"""Token-Prüfung ohne FastAPI (036 S-002 bis S-004, 055 S-001, S-002, S-006 bis S-008)."""
 
-import base64
 from collections.abc import Callable
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
 
-from python_service_kit.auth import InvalidToken, TokenVerifier
+from python_service_kit.auth import InvalidToken, TokenVerifier, User
+from python_service_kit.jwks import JwksSource
 from tests.support import (
     ISSUER,
+    SESSION_ID,
     USER_ID,
     USER_NAME,
+    USER_ROLE,
     Keys,
+    KeySourceFake,
     expired_since,
     raised,
+    result_of,
     sign,
     valid_claims,
     verifier_for,
@@ -24,25 +26,8 @@ from tests.support import (
 )
 
 
-def ec_p256_public_key_b64() -> str:
-    der = (
-        ec.generate_private_key(ec.SECP256R1())
-        .public_key()
-        .public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-    )
-    return base64.b64encode(der).decode()
-
-
-UNUSABLE_KEYS: dict[str, Callable[[], str]] = {
-    "kein Base64": lambda: "%%% kein base64 %%%",
-    "Base64, aber kein DER": lambda: base64.b64encode(b"kein DER").decode(),
-    "EC P-256 statt Ed25519": ec_p256_public_key_b64,
-}
-
-
 def none_algorithm_token(keys: Keys) -> str:
-    del keys
-    return jwt.encode(valid_claims(), None, algorithm="none")  # type: ignore[arg-type]
+    return jwt.encode(valid_claims(), None, algorithm="none", headers={"kid": keys.kid})  # type: ignore[arg-type]
 
 
 REJECTED_TOKENS: dict[str, Callable[[Keys], str]] = {
@@ -54,7 +39,7 @@ REJECTED_TOKENS: dict[str, Callable[[Keys], str]] = {
     "ohne sub": lambda keys: sign(keys, without("sub")),
     "Algorithmus none": none_algorithm_token,
     "HS256 mit dem öffentlichen Schlüssel": lambda keys: jwt.encode(
-        valid_claims(), keys.public_b64, algorithm="HS256"
+        valid_claims(), keys.public_b64, algorithm="HS256", headers={"kid": keys.kid}
     ),
 }
 
@@ -71,7 +56,29 @@ UNUSABLE_USERS: dict[str, Callable[[Keys], str]] = {
 }
 
 
-def test_tc_036_001_given_a_valid_token_when_verifying_then_the_user_comes_from_sub_and_name() -> None:
+# 055 TC-002: nur im genannten Punkt anders als ein gültiges Token.
+INCOMPLETE_TOKENS: dict[str, Callable[[Keys], str]] = {
+    "ohne Schlüssel-ID": lambda keys: jwt.encode(valid_claims(), keys.private, algorithm="EdDSA"),
+    "ohne sid": lambda keys: sign(keys, without("sid")),
+    "ohne role": lambda keys: sign(keys, without("role")),
+    "role superuser": lambda keys: sign(keys, with_value("role", "superuser")),
+}
+
+DEFAULT_JWKS_URL = "http://auth-service:8080/.well-known/jwks.json"
+# 055 TC-006: Umgebung → Adresse der Schlüssel, Aussteller.
+ENVIRONMENTS: dict[str, tuple[dict[str, str], str, str]] = {
+    "fehlt": ({}, DEFAULT_JWKS_URL, "auth-service"),
+    "leer": ({"AUTH_SERVICE_URL": "", "AUTH_TOKEN_ISSUER": ""}, DEFAULT_JWKS_URL, "auth-service"),
+    "gesetzt": (
+        {"AUTH_SERVICE_URL": "http://auth:9000", "AUTH_TOKEN_ISSUER": "shop"},
+        "http://auth:9000/.well-known/jwks.json",
+        "shop",
+    ),
+}
+
+
+def test_tc_055_001_given_a_valid_token_when_verifying_then_the_user_with_role_and_session() -> None:
+    """055 TC-001 (ersetzt 036 TC-001)."""
     # given
     keys = Keys()
     verifier = verifier_for(keys)
@@ -81,19 +88,60 @@ def test_tc_036_001_given_a_valid_token_when_verifying_then_the_user_comes_from_
     user = verifier.verify(token)
 
     # then
-    assert (user.id, user.name) == (USER_ID, USER_NAME)
+    assert user == User(id=USER_ID, name=USER_NAME, role=USER_ROLE, session_id=SESSION_ID)
 
 
-@pytest.mark.parametrize("key", UNUSABLE_KEYS)
-def test_tc_036_002_given_an_unusable_key_when_setting_up_then_it_fails(key: str) -> None:
+@pytest.mark.parametrize("token", INCOMPLETE_TOKENS)
+def test_tc_055_002_given_no_key_id_session_or_known_role_when_verifying_then_invalid_token(
+    token: str,
+) -> None:
     # given
-    public_key_b64 = UNUSABLE_KEYS[key]()
+    keys = Keys()
+    verifier = verifier_for(keys)
+    raw = INCOMPLETE_TOKENS[token](keys)
 
     # when
-    failure = raised(lambda: TokenVerifier(public_key_b64, ISSUER))
+    failure = raised(lambda: verifier.verify(raw))
 
     # then
-    assert isinstance(failure, ValueError)
+    assert isinstance(failure, InvalidToken)
+
+
+@pytest.mark.parametrize(("role", "accepted"), [("editor", True), ("user", False)])
+def test_tc_055_003_given_an_own_role_set_when_verifying_then_only_its_roles_count(
+    role: str, accepted: bool
+) -> None:
+    # given
+    keys = Keys()
+    verifier = TokenVerifier(KeySourceFake(keys), ISSUER, roles=("admin", "editor"))
+    token = sign(keys, with_value("role", role))
+
+    # when
+    result = result_of(lambda: verifier.verify(token))
+
+    # then
+    if accepted:
+        assert isinstance(result, User)
+        assert result.role == role
+    else:
+        assert isinstance(result, InvalidToken)
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+def test_tc_055_006_given_the_environment_when_setting_up_then_key_address_and_issuer(
+    environment: str,
+) -> None:
+    """055 TC-006 (ersetzt 036 TC-002)."""
+    # given
+    environ, jwks_url, issuer = ENVIRONMENTS[environment]
+
+    # when
+    verifier = TokenVerifier.from_env(environ)
+
+    # then
+    assert isinstance(verifier.source, JwksSource)
+    assert verifier.source.url == jwks_url
+    assert verifier.issuer == issuer
 
 
 @pytest.mark.parametrize("token", REJECTED_TOKENS)

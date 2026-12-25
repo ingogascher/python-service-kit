@@ -1,0 +1,24 @@
+{
+  "source": "auth-service of my-claude-template v3.0.0, recorded 2026-12-25 with a throwaway signing key (Workbench 055, verifikation/tc-009-aufzeichnen.sh)",
+  "issuer": "auth-service",
+  "jwks": {
+    "keys": [
+      {
+        "alg": "EdDSA",
+        "crv": "Ed25519",
+        "kid": "recorded-k1",
+        "kty": "OKP",
+        "use": "sig",
+        "x": "Gk_nToGCBSQwA3L8ffHrcUsQKRxbRI2fz4o4Vlk38cM"
+      }
+    ]
+  },
+  "login": {
+    "user_id": "644293aa-968f-4798-a4f7-9f2f99a490f3",
+    "name": "anna",
+    "role": "admin",
+    "access_token": "eyJhbGciOiJFZERTQSIsImtpZCI6InJlY29yZGVkLWsxIiwidHlwIjoiSldUIn0.eyJleHAiOjQ5NTE4MjM1MDAsImlhdCI6MTc5ODIyMzUwMCwiaXNzIjoiYXV0aC1zZXJ2aWNlIiwibmFtZSI6ImFubmEiLCJyb2xlIjoiYWRtaW4iLCJzaWQiOiJlZTZjODk2Zi1lYmU2LTRmMGUtODQzNi0xMGZkYzkxZWU5MTYiLCJzdWIiOiI2NDQyOTNhYS05NjhmLTQ3OTgtYTRmNy05ZjJmOTlhNDkwZjMifQ.A1R41ApEknLlIZQJxnkbyn0l40bZpn3nZVXAHiCY0sVe4srS2SDOubUqPaFhvS9M4rLDJgvDcNxiNIgsodNUAg",
+    "expires_in": 3153600000
+  },
+  "session_id": "ee6c896f-ebe6-4f0e-8436-10fdc91ee916"
+}

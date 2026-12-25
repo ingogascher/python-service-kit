@@ -1,0 +1,12 @@
+# gitleaks (Gate-Schritt `secrets`): die Standardregeln, ausgenommen genau das aufgezeichnete Testtoken (055 TC-009),
+# signiert mit einem weggeworfenen Testschlüssel. Datei UND Wert müssen passen: ein anderes Token in derselben Datei
+# und dieses Token an anderer Stelle meldet `gitleaks git` (der Gate-Schritt) weiter.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Testtoken aus der Aufzeichnung des Auth-Service"
+condition = "AND"
+paths = ['''^tests/recordings/auth-service\.json$''']
+regexTarget = "secret"
+regexes = ['''\.A1R41ApEknLlIZQJxnkbyn0l40bZpn3nZVXAHiCY0sVe4srS2SDOubUqPaFhvS9M4rLDJgvDcNxiNIgsodNUAg$''']

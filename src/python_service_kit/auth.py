@@ -4,18 +4,20 @@
 FastAPI: die Abhängigkeit für FastAPI liegt in `python_service_kit.fastapi` (Zusatz `[fastapi]`).
 """
 
-import base64
 import re
+import time
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from typing import Self
 
 import jwt
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from cryptography.hazmat.primitives.serialization import load_der_public_key
+
+from python_service_kit.jwks import KeySource
 
 ALGORITHM = "EdDSA"
 # Ein Token, das das Gateway angenommen hat, darf auf dem Weg hierher ablaufen; erneuern kann nur das Gateway.
 EXPIRY_LEEWAY_SECONDS = 30
-TOKEN_COOKIE = "auth_token"  # noqa: S105 — der Name des Cookies, kein Geheimnis
+DEFAULT_ROLES = ("admin", "user", "guest")
 NIL_ID = "00000000-0000-0000-0000-000000000000"
 CANONICAL_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -29,35 +31,52 @@ class InvalidToken(Exception):
     """Das Token fehlt, ist gefälscht, abgelaufen oder nicht im aktuellen Format."""
 
 
+class KeysUnavailable(Exception):
+    """Kein Schlüssel des Auth-Service ist bekannt: das Token ist nicht prüfbar, nicht abgelehnt."""
+
+
 @dataclass(frozen=True)
 class User:
-    """Die stabile Kennung, an der andere Daten hängen, und der Name zur Anzeige."""
+    """Die stabile Kennung, an der andere Daten hängen, Name zur Anzeige, Rolle und Sitzung."""
 
     id: str
     name: str
+    role: str = ""
+    session_id: str = ""
 
 
 class TokenVerifier:
-    """Prüft ein Token mit dem öffentlichen Schlüssel des Auth-Service (Base64, DER) und dem Aussteller."""
+    """Prüft ein Token des Auth-Service mit den Schlüsseln der Quelle, dem Aussteller und dem Rollensatz."""
 
-    def __init__(self, public_key_b64: str, issuer: str) -> None:
-        """Wirft ValueError, wenn der Schlüssel kein Base64, kein DER oder kein Ed25519-Schlüssel ist."""
-        key = load_der_public_key(base64.b64decode(public_key_b64))
-        if not isinstance(key, Ed25519PublicKey):
-            raise ValueError("the public key is not an Ed25519 key")
-        self._key = key
-        self._issuer = issuer
+    def __init__(
+        self,
+        source: KeySource,
+        issuer: str,
+        roles: Collection[str] = DEFAULT_ROLES,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Holt noch keinen Schlüssel; `clock` zählt Sekunden für die Fristen des Holens."""
+        self._own_settings = roles != DEFAULT_ROLES or clock is not time.monotonic
+        self.source = source
+        self.issuer = issuer
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str], roles: Collection[str] = DEFAULT_ROLES) -> Self:
+        """Die Token-Prüfung aus AUTH_SERVICE_URL und AUTH_TOKEN_ISSUER, ohne Aufruf des Auth-Service."""
+        raise NotImplementedError
 
     def verify(self, token: str | None) -> User:
         """Der Benutzer des Tokens, sonst InvalidToken."""
         if not token:
             raise InvalidToken("no token")
+        if self._own_settings:
+            raise NotImplementedError
         try:
             claims = jwt.decode(
                 token,
-                self._key,
+                next(iter(self.source.fetch().values())),
                 algorithms=[ALGORITHM],
-                issuer=self._issuer,
+                issuer=self.issuer,
                 leeway=EXPIRY_LEEWAY_SECONDS,
                 options={"require": ["exp", "iss", "sub"]},
             )
