@@ -100,7 +100,7 @@ from python_service_kit.fastapi import current_user, require_roles
 
 
 def create_app(verifier: TokenVerifier) -> FastAPI:
-    app = FastAPI()
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.verifier = verifier
 
     @app.get("/me")
@@ -113,6 +113,9 @@ def create_app(verifier: TokenVerifier) -> FastAPI:
 
     return app
 ```
+
+Die drei `None` schalten Schema und Oberflächen von FastAPI ab: Der Vertrag liegt im Vertrags-Repo, eigene Services
+liefern keine Oberfläche.
 
 Das Token kommt nur aus dem Header `Authorization: Bearer <token>`, den das Gateway setzt; ein Cookie zählt nicht.
 
@@ -147,7 +150,7 @@ dev = [
 ]
 ```
 
-Im `Makefile` laufen beide Befehle im Dev-Container, neben dem das Wegwerf-PostgreSQL steht (bereit, bevor `docs` läuft):
+Im `Makefile` laufen beide Befehle im Dev-Container, neben dem das Wegwerf-PostgreSQL steht:
 
 ```make
 OVERVIEW := $(DEV_EXEC) python -m python_service_kit.overview
@@ -158,6 +161,14 @@ docs: dev-ensure ## Übersicht unter docs/overview/ neu erzeugen
 
 docs-check: dev-ensure ## Übersicht aktuell? Ohne Datenbank (Teil von cs und cs-fast)
 	@$(OVERVIEW) check /app
+```
+
+Mit Datenbank wartet `dev-up` nach dem Start der Container, bis PostgreSQL bereit ist; sonst scheitert `make docs` direkt
+nach einem Neubau:
+
+```make
+	@i=0; until docker exec $(TEST_DB) pg_isready -h 127.0.0.1 -U test -d test -q; do \
+		i=$$((i + 1)); [ $$i -lt 60 ] || { echo "Wegwerf-Datenbank nicht bereit" >&2; exit 1; }; sleep 1; done
 ```
 
 Was vom Üblichen abweicht, steht in der `pyproject.toml`:
@@ -181,7 +192,7 @@ passt besser als ein Modul, das beim Laden die Umgebung liest oder eine Verbindu
 | Wege | die geladene App, ohne `/healthz`, gemountete Anwendungen und WebSockets; Beschreibung aus `schemas/schemas/http/<name>.openapi.yaml` | „Lücke: nicht im Vertrag“ |
 | Zugang | `require_roles` (die Rollen) und `current_user` („angemeldet“) am Weg, an seinem Router oder in einer Abhängigkeit | „ohne eigene Prüfung“ |
 | Events | `schemas/schemas/event-registry.yaml`, Felder aus `events/<event>.schema.json`; ein Slice nutzt ein Event, dessen Name in seinem Code oder in gemeinsam genutztem Code steht, den er aufruft | „Lücke: kein Schema“ |
-| Tabellen eines Slice | Namen der Tabellen aus den Migrationen in den Zeichenketten seines Codes und des gemeinsam genutzten (Näherung) | „keine“ |
+| Tabellen eines Slice | Namen der Tabellen aus den Migrationen in den Zeichenketten seines Codes und des gemeinsam genutzten, den er aufruft (Näherung) | „keine“ |
 | Datenmodell | die `.sql`-Dateien in `migrations/`, der Reihe nach auf eine frische Datenbank angewandt, die danach wieder verschwindet | „keine Datenbank“ |
 | Tests | pytest-Tests mit `NNN TC-###` im Test oder im Kommentar darüber oder `tc_NNN_###` im Namen | „keine“ |
 

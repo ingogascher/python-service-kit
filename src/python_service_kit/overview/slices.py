@@ -11,7 +11,6 @@ from python_service_kit.overview.code import (
     Module,
     data_objects,
     read_modules,
-    string_literals,
     used_strings,
 )
 from python_service_kit.overview.contract import Event
@@ -80,7 +79,7 @@ def _read_slice(name: str, features: str, modules: Mapping[str, Module], parts: 
         targets=_targets([*own, *shared], has_events=bool(events)),
         routes=tuple(route for route in parts.routes if _is_in(route.module, package)),
         events=events,
-        tables=_used_tables([*own, *shared], parts.tables),
+        tables=_used_tables(strings, parts.tables),
         data=tuple(found for module in own for found in data_objects(module)),
     )
 
@@ -126,7 +125,7 @@ def _kit_blocks(imported: Iterable[str]) -> list[str]:
     return sorted({KIT_BLOCKS.get(module, module) for module in modules})
 
 
-def _used_tables(modules: Iterable[Module], tables: Iterable[str]) -> tuple[str, ...]:
-    """Die Tabellen, deren Name als Wort in einer Zeichenkette der Module steht: eine Näherung."""
-    text = "\n".join(literal for module in modules for literal in string_literals(module.tree))
+def _used_tables(strings: Iterable[str], tables: Iterable[str]) -> tuple[str, ...]:
+    """Die Tabellen, deren Name als Wort in einer der Zeichenketten steht: eine Näherung."""
+    text = "\n".join(strings)
     return tuple(table for table in tables if re.search(rf"\b{re.escape(table)}\b", text))
