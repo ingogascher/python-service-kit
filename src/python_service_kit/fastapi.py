@@ -3,7 +3,7 @@
 Der Service hinterlegt seine `TokenVerifier` beim Einrichten der App in `app.state.verifier`.
 """
 
-from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -31,12 +31,19 @@ def current_user(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "token keys unavailable") from error
 
 
-def require_roles(*roles: str) -> Callable[[User], User]:
-    """FastAPI-Abhängigkeit für einen Weg nur für diese Rollen; liefert den Benutzer, sonst 403."""
+@dataclass(frozen=True)
+class RequiredRoles:
+    """Die Abhängigkeit, die `require_roles` liefert; die Übersicht liest ihre Rollen."""
 
-    def user_with_role(user: Annotated[User, Depends(current_user)]) -> User:
-        if user.role not in roles:
+    roles: tuple[str, ...]
+
+    def __call__(self, user: Annotated[User, Depends(current_user)]) -> User:
+        """Der Benutzer, wenn er eine der Rollen hat, sonst 403."""
+        if user.role not in self.roles:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "role not allowed")
         return user
 
-    return user_with_role
+
+def require_roles(*roles: str) -> RequiredRoles:
+    """FastAPI-Abhängigkeit für einen Weg nur für diese Rollen; liefert den Benutzer, sonst 403."""
+    return RequiredRoles(roles)
