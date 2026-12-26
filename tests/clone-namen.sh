@@ -4,7 +4,7 @@
 set -euo pipefail
 
 kit=python-service-kit
-namen_vars=(DEV_IMAGE DEV_CONTAINER BUILDER)    # was make anlegt: je Clone eigene Namen
+namen_vars=(DEV_IMAGE DEV_CONTAINER BUILDER TEST_DB TEST_NETWORK)   # was make anlegt: je Clone eigene Namen
 cache_var="UV_VOLUME"     # Paket-Cache: je Kit geteilt (leer: keiner)
 aussen=(DEV_CONTAINER BUILDER)        # beim Aufruf gesetzt: gilt unverändert
 

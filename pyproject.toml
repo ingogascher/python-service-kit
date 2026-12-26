@@ -18,14 +18,19 @@ dependencies = ["pyjwt[crypto]>=2.15.1"]
 # Die FastAPI-Abhängigkeit (python_service_kit.fastapi) nur mit dem Zusatz: python-service-kit[fastapi].
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.168.3"]
+# Der Generator der Übersicht (python_service_kit.overview): ein Service bindet ihn nur unter seinen Werkzeugen ein.
+overview = ["fastapi>=0.168.3", "psycopg[binary]>=3.3.10", "pyyaml>=6.0.5"]
 
 # Die Werkzeuge des Gates: nur im Dev-Container (uv sync), nie in einem Service, der das Kit einbindet.
 # Dieselben Versionen wie user-data-service in my-entertainment; fastapi und httpx2 für die Tests der
-# FastAPI-Abhängigkeit (Starlettes TestClient nutzt httpx2).
+# FastAPI-Abhängigkeit (Starlettes TestClient nutzt httpx2), psycopg und pyyaml für die Übersicht.
 [dependency-groups]
 dev = [
     "fastapi==0.168.3",
     "httpx2==2.18.1",
+    "psycopg[binary]==3.3.10",
+    "pyyaml==6.0.5",
+    "types-pyyaml==6.0.12.20261217",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.8",
@@ -42,7 +47,10 @@ exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# tests/testdata/ sind Beispiel-Services: ihre Tests liest die Übersicht, sie laufen nicht.
+norecursedirs = ["testdata"]
 addopts = "-ra"
+markers = ["database: braucht das Wegwerf-PostgreSQL des Dev-Containers (make test-integration)"]
 
 [tool.ruff]
 line-length = 110
@@ -58,6 +66,8 @@ select = ["E", "F", "I", "B", "UP", "S", "C4", "SIM", "RET"]
 strict = true
 files = ["src", "tests"]
 mypy_path = "src"
+# Beispiel-Services mit eigener Quellwurzel (src/ darin).
+exclude = ["^tests/testdata/"]
 
 [tool.coverage.run]
 source = ["python_service_kit"]

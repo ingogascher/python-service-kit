@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["order_id"],
+  "properties": {
+    "order_id": { "type": "string", "format": "uuid" },
+    "note": { "type": ["string", "null"] }
+  }
+}

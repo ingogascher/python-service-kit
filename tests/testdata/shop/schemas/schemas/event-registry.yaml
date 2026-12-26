@@ -1,0 +1,10 @@
+events:
+  order.placed.v1:
+    publisher: shop
+    consumers: [billing]
+  customer.deleted.v1:
+    publisher: crm
+    consumers: [shop]
+  invoice.sent.v1:
+    publisher: billing
+    consumers: [crm]

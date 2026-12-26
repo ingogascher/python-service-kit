@@ -1,0 +1,6 @@
+[project]
+name = "plain"
+version = "0.1.0"
+
+[tool.python-service-kit.overview]
+app = "app:app"

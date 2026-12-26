@@ -1,0 +1,7 @@
+[project]
+name = "shop"
+version = "0.1.0"
+description = "Sells things and counts the sales."
+
+[tool.python-service-kit.overview]
+app = "app:create_app"

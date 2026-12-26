@@ -5,8 +5,8 @@
 #   cs-fast    = alles aus cs außer der Typprüfung — die schnelle Prüfung zwischendurch, nie ein Gate-Schritt
 #
 # Jeder uv- und python-Aufruf und jede Prüfung läuft im Dev-Container (`dev-up`), nie mit lokalem Python. Vorbild:
-# user-data-service in my-entertainment, verkleinert auf eine Bibliothek — keine Datenbank, kein Broker, kein
-# Laufzeit-Image, keine Migrationen.
+# user-data-service in my-entertainment, verkleinert auf eine Bibliothek — kein Broker, kein Laufzeit-Image; ein
+# Wegwerf-PostgreSQL neben dem Dev-Container nur für den Test des Datenmodells (`test-integration`).
 
 # Alle Namen tragen die Kennung dieses Clones (Pfad des Verzeichnisses): zwei Clones teilen keinen Container, kein
 # Image, kein Netz und keinen Builder; der Paket-Cache bleibt je Kit geteilt. Werte von der Befehlszeile gehen vor.
@@ -14,6 +14,10 @@ KENNUNG := $(shell printf %s "$(CURDIR)" | sha256sum | cut -c1-8)
 PREFIX  := python-service-kit-$(KENNUNG)
 DEV_IMAGE     := $(PREFIX)-build
 DEV_CONTAINER := $(PREFIX)-dev
+TEST_DB       := $(PREFIX)-test-db
+TEST_NETWORK  := $(PREFIX)-dev
+# Dieselbe Version wie die Datenbanken der Service-Vorlage in my-claude-template.
+TEST_DB_IMAGE := postgres:17.12
 UV_VOLUME     := python-service-kit-uv
 DEV_EXEC      := docker exec $(DEV_CONTAINER)
 UV            := $(DEV_EXEC) uv
@@ -24,6 +28,7 @@ UV            := $(DEV_EXEC) uv
 BUILDER        ?= $(PREFIX)-bau
 BUILDER_MEMORY ?= 4g
 DEV_MEMORY     ?= 2g
+TEST_DB_MEMORY ?= 512m
 ENSURE_BUILDER := docker buildx inspect $(BUILDER) >/dev/null 2>&1 \
 	|| docker buildx create --name $(BUILDER) --driver docker-container --driver-opt memory=$(BUILDER_MEMORY) >/dev/null
 BUILD := docker buildx build --builder $(BUILDER) --load --no-cache --pull
@@ -87,7 +92,7 @@ duplication: dev-ensure ## pylints Prüfung auf doppelten Code
 	$(DEV_EXEC) pylint --disable=all --enable=duplicate-code src tests
 
 architecture:
-	$(call entfaellt,nur ein Modul — import-linter prüft erst etwas bei mehreren Teilen in src/)
+	$(call entfaellt,nur zwei Teile — die Übersicht nutzt die Token-Prüfung; dass die allein lädt prüft tests/test_dependencies.py)
 
 policy:
 	$(call entfaellt,keine eigene Regel)
@@ -118,11 +123,11 @@ tests: test-namen test-unit test-integration test-contract test-e2e coverage ## 
 test-namen: ## Namen je Clone (tests/clone-namen.sh, auf dem Host, ohne Container)
 	@bash tests/clone-namen.sh
 
-test-unit: dev-ensure ## pytest (schreibt die Abdeckung)
-	$(DEV_EXEC) pytest --cov --cov-report= --cov-fail-under=0
+test-unit: dev-ensure ## pytest ohne Datenbank (beginnt die Abdeckung)
+	$(DEV_EXEC) pytest -m "not database" --cov --cov-report= --cov-fail-under=0
 
-test-integration:
-	$(call entfaellt,noch kein Messaging — der Wegwerf-Broker kommt mit dem Vorhaben dazu)
+test-integration: dev-ensure ## pytest gegen das Wegwerf-PostgreSQL (ergänzt die Abdeckung)
+	$(DEV_EXEC) pytest -m database --cov --cov-append --cov-report= --cov-fail-under=0
 
 test-contract:
 	$(call entfaellt,noch keine Events; der Vertrag mit dem Auth-Service läuft in test-unit (tests/test_contract.py))
@@ -148,19 +153,29 @@ update: ## Alle Abhängigkeiten in uv.lock auf die neuesten erlaubten Versionen 
 # --- Dev-Container ------------------------------------------------------------------------------
 # Läuft als Benutzer des Hosts; .venv/ liegt im Arbeitsbaum (Bind-Mount), uvs Cache in einem benannten Volume.
 
-dev-ensure: ## Dev-Container (neu) starten, wenn er fehlt oder sein Image veraltet ist
+dev-ensure: ## Dev-Container und Wegwerf-PostgreSQL (neu) starten, wenn eines fehlt oder das Image veraltet ist
 	@docker ps --filter name=^/$(DEV_CONTAINER)$$ --filter label=dev-umgebung.eingaben=$(DEV_INPUTS_HASH) \
 		--format '{{.Names}}' | grep -q . \
+		&& docker ps --filter name=^/$(TEST_DB)$$ --format '{{.Names}}' | grep -q . \
 		|| $(MAKE) dev-up
 
-dev-up: ## Dev-Container bauen und (neu) starten, Abhängigkeiten aus uv.lock installieren
+# Das Wegwerf-PostgreSQL hält seine Daten im tmpfs (zählt zum Speicherlimit): kein Volume bleibt liegen.
+dev-up: ## Dev-Container bauen, mit Wegwerf-PostgreSQL (neu) starten, Abhängigkeiten aus uv.lock installieren
 	$(ENSURE_BUILDER); $(FREE_BUILD_CACHE); $(BUILD) $(LABEL_DEV) $(LABEL_DEV_INPUTS) -t $(DEV_IMAGE) .; \
 		status=$$?; $(FREE_BUILD_CACHE); exit $$status
-	-docker rm -fv $(DEV_CONTAINER) 2>/dev/null
+	-docker rm -fv $(DEV_CONTAINER) $(TEST_DB) 2>/dev/null
+	-docker network create $(LABEL_DEV) $(TEST_NETWORK) 2>/dev/null
 	docker volume create $(LABEL_DEV) $(UV_VOLUME) >/dev/null
-	docker run -d --name $(DEV_CONTAINER) --memory=$(DEV_MEMORY) --security-opt no-new-privileges $(LABEL_DEV) \
+	docker run -d --name $(TEST_DB) --network $(TEST_NETWORK) --memory=$(TEST_DB_MEMORY) \
+		--security-opt no-new-privileges $(LABEL_DEV) --tmpfs /var/lib/postgresql/data \
+		-e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=test $(TEST_DB_IMAGE)
+	docker run -d --name $(DEV_CONTAINER) --network $(TEST_NETWORK) --memory=$(DEV_MEMORY) \
+		--security-opt no-new-privileges $(LABEL_DEV) \
 		--user "$$(id -u):$$(id -g)" -e HOME=/tmp -v $(UV_VOLUME):/uv-cache \
+		-e TEST_DATABASE_URL=postgresql://test:test@$(TEST_DB):5432/test \
 		$(GIT_MOUNT) -v "$(CURDIR)":/app -w /app $(DEV_IMAGE) sleep infinity
+	@i=0; until docker exec $(TEST_DB) pg_isready -h 127.0.0.1 -U test -d test -q; do \
+		i=$$((i + 1)); [ $$i -lt 60 ] || { echo "Wegwerf-PostgreSQL nicht bereit" >&2; exit 1; }; sleep 1; done
 	@before='$(DEV_IMAGE_BEFORE)'; now=$$(docker image inspect -f '{{.Id}}' $(DEV_IMAGE)); \
 		if [ -n "$$before" ] && [ "$$before" != "$$now" ]; then \
 			docker rmi "$$before" >/dev/null && echo "vorheriges Dev-Image $$before entfernt" \
@@ -169,8 +184,9 @@ dev-up: ## Dev-Container bauen und (neu) starten, Abhängigkeiten aus uv.lock in
 	$(UV) sync --locked
 	@echo "Dev-Container '$(DEV_CONTAINER)' läuft — weiter mit: make quality"
 
-dev-down: ## Dev-Container entfernen (uvs Cache bleibt)
-	-docker rm -fv $(DEV_CONTAINER) 2>/dev/null
+dev-down: ## Dev-Container und Wegwerf-PostgreSQL entfernen (uvs Cache bleibt)
+	-docker rm -fv $(DEV_CONTAINER) $(TEST_DB) 2>/dev/null
+	-docker network rm $(TEST_NETWORK) 2>/dev/null
 
 dev-shell: dev-ensure ## Shell im Dev-Container
 	docker exec -it $(DEV_CONTAINER) bash
