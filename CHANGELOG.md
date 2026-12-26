@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-26
+
+- Übersicht eines Python-Service (`python_service_kit.overview`, Zusatz `[overview]`): `generate` schreibt sie unter
+  `docs/overview/`, `check` prüft im Gate ohne Datenbank, ob sie aktuell ist (Vorhaben 054 der Workbench). Das Haupt-Repo
+  liest sie wie die eines Go-Service. Wer nur die Token-Prüfung einbindet, bekommt keine weiteren Pakete.
+- `require_roles(…)` liefert ein `RequiredRoles` statt einer Funktion, damit die Übersicht die Rollen lesen kann; die
+  Verwendung in `Depends` bleibt gleich.
+- Gate: ein Wegwerf-PostgreSQL neben dem Dev-Container, `make test-integration` prüft das Datenmodell dagegen.
+
 ## 0.4.0 — 2026-12-25
 
 Die Token-Prüfung passt zu Gateway und Auth-Service von my-claude-template ab v3.0.0 und folgt den Regeln von

@@ -3,7 +3,8 @@
 Python-Paket `python-service-kit` (Import `python_service_kit`) mit den Bausteinen der Python-Services aus den
 Microservice-Projekten von `my-claude-template` — das Python-Gegenstück zu `go-service-kit` und `php-service-kit`.
 Bausteine: die Token-Prüfung (`python_service_kit.auth`) mit den Schlüsseln des Auth-Service (`python_service_kit.jwks`)
-und ihre FastAPI-Abhängigkeiten (`python_service_kit.fastapi`). Geplant: Observability (Log-Vertrag), Messaging (pika)
+und ihre FastAPI-Abhängigkeiten (`python_service_kit.fastapi`), dazu der Generator der Übersicht eines Service
+(`python_service_kit.overview`). Geplant: Observability (Log-Vertrag), Messaging (pika)
 und Vertragshelfer. Lizenz: MIT (`LICENSE`).
 
 Python ≥ 3.14 (das Gate prüft auf 3.15).
@@ -14,18 +15,19 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie):
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.4.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.5.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.4.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.5.0",
 ]
 ```
 
-Ein Service ohne FastAPI (etwa ein Crawler) lässt `[fastapi]` weg.
+Ein Service ohne FastAPI (etwa ein Crawler) lässt `[fastapi]` weg. Den Zusatz `overview` bindet ein Service nur unter
+seinen Werkzeugen ein (*Übersicht eines Service*).
 
 ## Token-Prüfung
 
@@ -123,10 +125,80 @@ Das Token kommt nur aus dem Header `Authorization: Bearer <token>`, den das Gate
 Das ist die Fehlerform von FastAPI, nicht die des Gateways (`{"error": …}`). Nennt ein Weg nur Rollen außerhalb des
 Rollensatzes, antwortet er jedem Angemeldeten mit 403.
 
+## Übersicht eines Service
+
+`python -m python_service_kit.overview` schreibt und prüft die Übersicht eines Service mit FastAPI unter `docs/overview/`:
+Zweck, Slices mit Diagramm, Wege mit Zugang, Events, Datenmodell und Tests mit Testverweis. Aufbau und Marken sind
+dieselben wie bei den Go-Services (`overview` in `go-service-kit`), die Übersicht des Haupt-Repos liest beide.
+
+| Befehl | Was | Braucht |
+|---|---|---|
+| `… generate <verzeichnis>` | Übersicht neu schreiben; ohne Änderung bleibt jede Datei gleich | mit Migrationen ein Wegwerf-PostgreSQL unter `TEST_DATABASE_URL`, dessen Benutzer Datenbanken anlegen darf |
+| `… check <verzeichnis>` | Exit 1, wenn die eingecheckte Übersicht veraltet ist; noch keine eingecheckt: Exit 0 mit Hinweis | keine Datenbank; ändert keine Datei |
+
+### Einrichten
+
+Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufzeit-Image:
+
+```toml
+[project.optional-dependencies]
+dev = [
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.5.0",
+]
+```
+
+Im `Makefile` laufen beide Befehle im Dev-Container, neben dem das Wegwerf-PostgreSQL steht (bereit, bevor `docs` läuft):
+
+```make
+OVERVIEW := $(DEV_EXEC) python -m python_service_kit.overview
+cs cs-fast: docs-check
+
+docs: dev-ensure ## Übersicht unter docs/overview/ neu erzeugen
+	$(OVERVIEW) generate /app
+
+docs-check: dev-ensure ## Übersicht aktuell? Ohne Datenbank (Teil von cs und cs-fast)
+	@$(OVERVIEW) check /app
+```
+
+Was vom Üblichen abweicht, steht in der `pyproject.toml`:
+
+```toml
+[tool.python-service-kit.overview]
+name = "user-data-service"               # Name in den Verträgen, wenn er nicht [project] name ist
+app = "app:create_app"                   # die FastAPI-App oder die Funktion, die sie baut (Vorgabe: main:app)
+migrations-table = "schema_migration"    # Tabelle der Migrations-Buchhaltung (Vorgabe: schema_migrations)
+```
+
+Die App wird geladen, aber nie gestartet. Eine Funktion bekommt für jeden Parameter ohne Vorgabe einen Platzhalter; sie
+passt besser als ein Modul, das beim Laden die Umgebung liest oder eine Verbindung öffnet.
+
+### Woher die Angaben kommen
+
+| Angabe | Quelle | Fehlt sie |
+|---|---|---|
+| Zweck | `description` in `pyproject.toml` | „Lücke: keine Beschreibung“ |
+| Slices | Pakete unter `features/` (in `src/`, wenn es das gibt), je der erste Satz des Docstrings in `__init__.py` | „Lücke: kein Paketkommentar“ |
+| Wege | die geladene App, ohne `/healthz`, gemountete Anwendungen und WebSockets; Beschreibung aus `schemas/schemas/http/<name>.openapi.yaml` | „Lücke: nicht im Vertrag“ |
+| Zugang | `require_roles` (die Rollen) und `current_user` („angemeldet“) am Weg, an seinem Router oder in einer Abhängigkeit | „ohne eigene Prüfung“ |
+| Events | `schemas/schemas/event-registry.yaml`, Felder aus `events/<event>.schema.json`; ein Slice nutzt ein Event, dessen Name in seinem Code oder in gemeinsam genutztem Code steht, den er aufruft | „Lücke: kein Schema“ |
+| Tabellen eines Slice | Namen der Tabellen aus den Migrationen in den Zeichenketten seines Codes und des gemeinsam genutzten (Näherung) | „keine“ |
+| Datenmodell | die `.sql`-Dateien in `migrations/`, der Reihe nach auf eine frische Datenbank angewandt, die danach wieder verschwindet | „keine Datenbank“ |
+| Tests | pytest-Tests mit `NNN TC-###` im Test oder im Kommentar darüber oder `tc_NNN_###` im Namen | „keine“ |
+
+Ein Datenobjekt ist eine Klasse mit der Zeile `# overview:data` unmittelbar darüber, bei Dekoratoren über dem ersten; die
+Tabelle zeigt ihre eigenen Felder mit Typ, keine geerbten:
+
+```python
+# overview:data
+class SavedSearch(BaseModel):
+    id: str
+    name: str
+```
+
 ## Quality Gate
 
 Alles läuft im Dev-Container (`make dev-up` baut ihn und installiert die Abhängigkeiten aus `uv.lock` nach `.venv/`,
-`make dev-down` entfernt ihn), nie mit lokalem Python.
+startet daneben ein Wegwerf-PostgreSQL; `make dev-down` entfernt beide), nie mit lokalem Python.
 
 | Befehl | Was |
 |---|---|
@@ -141,9 +213,10 @@ Alles läuft im Dev-Container (`make dev-up` baut ihn und installiert die Abhän
 
 Die Schritte: `lint` (ruff check und format, `uv lock --check`, hadolint), `typecheck` (mypy strict), `complexity`
 (xenon), `dead-code` (vulture), `duplication` (pylint duplicate-code), `deps-audit` (pip-audit über `uv.lock`),
-`secrets` (gitleaks über die Historie), `outdated` (`scripts/outdated.sh`: neuere Versionen ab sieben Tagen Alter), `test-unit` (pytest mit Abdeckung),
-`coverage` (Untergrenze `fail_under` in `pyproject.toml`). `architecture`, `policy`, `test-integration`,
-`test-contract` und `test-e2e` entfallen vorerst; `make` nennt je den Grund.
+`secrets` (gitleaks über die Historie), `outdated` (`scripts/outdated.sh`: neuere Versionen ab sieben Tagen Alter),
+`test-unit` (pytest mit Abdeckung), `test-integration` (pytest gegen das Wegwerf-PostgreSQL), `coverage` (Untergrenze
+`fail_under` in `pyproject.toml`). `architecture`, `policy`, `test-contract` und `test-e2e` entfallen vorerst; `make`
+nennt je den Grund.
 
 Ändert sich `pyproject.toml`, scheitert `make dev-up` an `uv sync --locked`, bis `make lock` `uv.lock` nachgezogen
 hat; danach baut das nächste `make quality` den Dev-Container neu.
