@@ -1,9 +1,14 @@
 """Standard-Testdaten und Helfer der Übersicht (054): Beispiel-Services, Datenbankschema, Lesen der Seite."""
 
+import importlib
 import re
 import shutil
-from collections.abc import Sequence
+import sys
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+
+import pytest
 
 from python_service_kit.overview import generate
 from python_service_kit.overview.mermaid import Column, ERDiagram, Relation, Table
@@ -27,6 +32,30 @@ CHART_NODE = re.compile(r'^\s*(\w+)\[\(?"([^"]*)"\)?\]$', re.MULTILINE)
 CHART_EDGE = re.compile(r"^\s*(\w+) --> (\w+)$", re.MULTILINE)
 MERMAID = re.compile(r"```mermaid\n(.*?)```", re.DOTALL)
 
+# Die obersten Module der Beispiel-Services: Jeder Test lädt eigene Kopien unter denselben Namen.
+SERVICE_MODULES = {path.stem for path in TESTDATA.glob("*/src/*")}
+
+
+@contextmanager
+def _own_process() -> Iterator[None]:
+    """Vergisst danach den geladenen Service, wie am Ende von `make docs` oder `make docs-check`."""
+    path, writes_bytecode = list(sys.path), sys.dont_write_bytecode
+    try:
+        yield
+    finally:
+        sys.path[:] = path
+        sys.dont_write_bytecode = writes_bytecode
+        for name in [name for name in sys.modules if name.partition(".")[0] in SERVICE_MODULES]:
+            sys.modules.pop(name)
+        importlib.invalidate_caches()
+
+
+@pytest.fixture(autouse=True)
+def forget_loaded_service() -> Iterator[None]:
+    """Kein Test sieht den geladenen Service eines anderen; aktiv über tests/conftest.py."""
+    with _own_process():
+        yield
+
 
 def shop_schema(_: Sequence[Path]) -> ERDiagram:
     """Statt einer Datenbank: das feste Schema des Standard-Service."""
@@ -39,8 +68,9 @@ def service(name: str, directory: Path) -> Path:
 
 
 def generate_overview(root: Path) -> None:
-    """Die Übersicht mit dem festen Schema statt einer Datenbank."""
-    generate(root, shop_schema)
+    """Die Übersicht mit dem festen Schema statt einer Datenbank; ein späterer Lauf lädt den Service neu."""
+    with _own_process():
+        generate(root, shop_schema)
 
 
 def replace_in(file: Path, old: str, new: str) -> None:

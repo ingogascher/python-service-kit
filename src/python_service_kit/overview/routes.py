@@ -4,7 +4,6 @@ import importlib
 import inspect
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,31 +37,19 @@ def read_routes(source_root: Path, app: str) -> list[Route]:
 
     Gemountete Anwendungen und WebSockets haben keine Methode und fehlen.
     """
-    with _importable(source_root):
-        return [
-            Route(method, context.path_format, _access(context), context.endpoint.__module__)
-            for context in iter_route_contexts(_load_app(app).routes)
-            if context.methods and context.path_format and context.path_format != HEALTH_PATH
-            for method in _own_methods(context.methods)
-        ]
+    _make_importable(source_root)
+    return [
+        Route(method, context.path_format, _access(context), context.endpoint.__module__)
+        for context in iter_route_contexts(_load_app(app).routes)
+        if context.methods and context.path_format and context.path_format != HEALTH_PATH
+        for method in _own_methods(context.methods)
+    ]
 
 
-@contextmanager
-def _importable(source_root: Path) -> Iterator[None]:
-    """Macht die Module des Service ladbar, ohne Bytecode ins Repo zu schreiben, und vergisst sie danach."""
-    own_names = {path.stem for path in source_root.iterdir()}
-    loaded_before, writes_bytecode = set(sys.modules), sys.dont_write_bytecode
+def _make_importable(source_root: Path) -> None:
+    """Macht die Module des Service bis zum Ende des Prozesses ladbar, ohne Bytecode ins Repo zu schreiben."""
     sys.path.insert(0, str(source_root))
     sys.dont_write_bytecode = True
-    importlib.invalidate_caches()
-    try:
-        yield
-    finally:
-        sys.path.remove(str(source_root))
-        sys.dont_write_bytecode = writes_bytecode
-        for name in set(sys.modules) - loaded_before:
-            if name.partition(".")[0] in own_names:
-                del sys.modules[name]
 
 
 def _load_app(app: str) -> FastAPI:
