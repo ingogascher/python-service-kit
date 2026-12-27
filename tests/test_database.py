@@ -3,13 +3,16 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import monotonic
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
 
-from python_service_kit.database import MigrationFailed, keep_newest, migrate
+from python_service_kit.database import MigrationFailed, keep_newest, migrate, open_pool
 from python_service_kit.overview.datamodel import find_migrations
 from python_service_kit.seeding import Seed, SeedingRefused, fill
+from tests.broker_support import Proxy
 from tests.database_support import empty_database, execute, rows
 from tests.support import raised, result_of
 
@@ -274,3 +277,30 @@ def test_tc_003_025_given_two_databases_when_filling_both_then_the_same_data(not
         # then
         assert rows(other, NOTES) == rows(notes, NOTES)
         assert len(rows(other, NOTES)) == 2
+
+
+def test_pool_given_a_silent_database_when_asking_then_an_error_in_time(url: str) -> None:
+    # given
+    proxy = Proxy(url)
+    parts = urlsplit(url)
+    pool = open_pool(parts._replace(netloc=f"{parts.username}:{parts.password}@{proxy.address}").geturl())
+    with pool.connection() as connection:
+        connection.execute("SELECT 1")
+    proxy.silence()
+    begin = monotonic()
+
+    # when
+    failure = raised(pool.getconn)
+
+    # then
+    assert isinstance(failure, psycopg.OperationalError)
+    assert monotonic() - begin < 10
+
+
+def test_pool_given_a_long_outage_when_the_database_is_back_then_no_growing_pause(url: str) -> None:
+    # when
+    pool = open_pool(url)
+
+    # then
+    assert pool.reconnect_timeout <= 5
+    pool.close()

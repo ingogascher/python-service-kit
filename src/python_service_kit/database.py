@@ -21,6 +21,17 @@ type Connection = psycopg.Connection[tuple[Any, ...]]
 type Pool = ConnectionPool[Connection]
 
 PING_TIMEOUT = timedelta(seconds=4)
+# So lange versucht der Pool von selbst, wieder zu verbinden; danach beginnt die nächste Anfrage neu. Ohne
+# Grenze wächst die Pause zwischen zwei Versuchen: Nach langem Ausfall bliebe der Pool minutenlang getrennt.
+_RECONNECT_TIMEOUT = timedelta(seconds=4)
+# Bricht die Leitung ab, endet auch eine laufende Abfrage nach wenigen Sekunden statt nach Minuten.
+_IN_TIME = {
+    "connect_timeout": int(PING_TIMEOUT.total_seconds()),
+    "tcp_user_timeout": 10_000,
+    "keepalives_idle": 5,
+    "keepalives_interval": 5,
+    "keepalives_count": 2,
+}
 # Zwei gleichzeitig startende Instanzen wenden eine Migration nicht doppelt an.
 _MIGRATION_LOCK = 3700037
 # Rümpfe von Funktionen ($$ … $$) und Kommentare: Dort beendet BEGIN oder END keine Transaktion.
@@ -47,8 +58,9 @@ def open_pool(url: str, max_size: int = 10) -> Pool:
         min_size=1,
         max_size=max_size,
         timeout=PING_TIMEOUT.total_seconds(),
-        kwargs={"connect_timeout": int(PING_TIMEOUT.total_seconds())},
-        check=ConnectionPool.check_connection,
+        reconnect_timeout=_RECONNECT_TIMEOUT.total_seconds(),
+        kwargs=_IN_TIME,
+        check=_check,
         open=True,
     )
 
@@ -68,22 +80,35 @@ def answers(url: str) -> bool:
 
 
 def _replies(url: str) -> bool:
-    """Fragt ohne `execute`: Das wartete auf eine verstummte Datenbank ohne Ende."""
-    seconds = PING_TIMEOUT.total_seconds()
     try:
-        connection = psycopg.connect(url, autocommit=True, connect_timeout=int(seconds))
+        connection = psycopg.connect(url, autocommit=True, connect_timeout=int(PING_TIMEOUT.total_seconds()))
         with closing(connection):
-            server, ready = connection.pgconn, poll()
-            ready.register(server.socket, POLLIN)
-            server.send_query(b"SELECT 1")
-            while server.is_busy():
-                if not ready.poll(seconds * 1000):
-                    return False
-                server.consume_input()
-            result = server.get_result()
-            return result is not None and result.status == ExecStatus.TUPLES_OK
+            return _replies_in_time(connection)
     except psycopg.Error:
         return False
+
+
+def _check(connection: Connection) -> None:
+    """Der Pool fragt so vor jeder Ausgabe; eine verstummte Verbindung ersetzt er."""
+    if not _replies_in_time(connection):
+        raise psycopg.OperationalError("the database does not answer")
+
+
+def _replies_in_time(connection: Connection) -> bool:
+    """Fragt ohne `execute`: Das wartete auf eine verstummte Datenbank ohne Ende."""
+    server, ready = connection.pgconn, poll()
+    ready.register(server.socket, POLLIN)
+    server.send_query(b"SELECT 1")
+    replies = False
+    while True:
+        while server.is_busy():
+            if not ready.poll(PING_TIMEOUT.total_seconds() * 1000):
+                return False
+            server.consume_input()
+        result = server.get_result()
+        if result is None:
+            return replies
+        replies = result.status == ExecStatus.TUPLES_OK
 
 
 def migrate(url: str, directory: Path) -> list[str]:

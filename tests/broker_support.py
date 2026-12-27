@@ -9,7 +9,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import timedelta
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -146,7 +146,7 @@ def depth(queue: str) -> int:
 
 class Proxy:
     """Zwischenstelle vor einem Dienst: `cut` trennt und lehnt neue Verbindungen ab, `restore` lässt sie
-    wieder zu.
+    wieder zu, `silence` lässt sie offen und leitet nichts mehr weiter.
     """
 
     def __init__(self, url: str, connected: bool = True) -> None:
@@ -155,6 +155,8 @@ class Proxy:
         self._lock = Lock()
         self._open: list[socket.socket] = []
         self._connected = connected
+        self._speaking = Event()
+        self._speaking.set()
         self.address = f"127.0.0.1:{self._listener.getsockname()[1]}"
         Thread(target=self._accept, daemon=True).start()
 
@@ -171,6 +173,10 @@ class Proxy:
         with self._lock:
             self._connected = True
 
+    def silence(self) -> None:
+        """Alles bleibt verbunden, aber niemand bekommt mehr eine Antwort."""
+        self._speaking.clear()
+
     def _accept(self) -> None:
         while True:
             client, _ = self._listener.accept()
@@ -182,7 +188,15 @@ class Proxy:
                 server.settimeout(None)
                 self._open += [client, server]
             for source, sink in ((client, server), (server, client)):
-                Thread(target=_copy, args=(source, sink), daemon=True).start()
+                Thread(target=self._copy, args=(source, sink), daemon=True).start()
+
+    def _copy(self, source: socket.socket, sink: socket.socket) -> None:
+        with suppress(OSError):
+            while data := source.recv(65536):
+                self._speaking.wait()
+                sink.sendall(data)
+        _close(source)
+        _close(sink)
 
 
 def _close(side: socket.socket) -> None:
@@ -190,11 +204,3 @@ def _close(side: socket.socket) -> None:
     with suppress(OSError):
         side.shutdown(socket.SHUT_RDWR)
     side.close()
-
-
-def _copy(source: socket.socket, sink: socket.socket) -> None:
-    with suppress(OSError):
-        while data := source.recv(65536):
-            sink.sendall(data)
-    _close(source)
-    _close(sink)

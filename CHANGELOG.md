@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 — 2026-12-27
+
+- `open_pool` verbindet auch nach einem langen Ausfall der Datenbank wenige Sekunden nach ihrer Rückkehr. Bisher wuchs die Pause
+  zwischen zwei Versuchen auf bis zu fünf Minuten.
+- Verstummt die Datenbank, ohne die Verbindung zu trennen, meldet der Pool das nach wenigen Sekunden; bisher wartete die Anfrage ohne Ende.
+
 ## 0.6.1 — 2026-12-27
 
 - `logs.configure(settings=…)` nennt fehlende Einstellungen des Service und der Logs auf einmal. Eine Ausnahme, die den Prozess beendet,
