@@ -1,0 +1,456 @@
+"""Events gegen das Wegwerf-RabbitMQ (003 S-003, S-006 bis S-012, S-014, S-015)."""
+
+import json
+import logging
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import Event as Flag
+from typing import Any
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from opentelemetry import trace
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from python_service_kit import jsonapi
+from python_service_kit.database import migrate, open_pool
+from python_service_kit.messaging import outbox
+from python_service_kit.messaging.events import Delivery, Event, Handler, new_event, typed
+from python_service_kit.messaging.receiver import Receiver
+from tests.broker_support import (
+    DEAD_LETTERS,
+    EVENT,
+    QUEUE,
+    RECEIVER,
+    SENDER,
+    Proxy,
+    channel_as,
+    config_of,
+    depth,
+    empty_queues,
+    give_back,
+    publish,
+    take,
+    wait_until,
+)
+from tests.database_support import empty_database, rows
+from tests.notes_service import MIGRATIONS, NoteChanged, create_app
+
+pytestmark = pytest.mark.broker
+
+RECORDED = json.loads((Path(__file__).parent / "recordings" / "go-event.json").read_text())
+SECRET = "Buy milk for the secret party"  # noqa: S105 — Inhalt einer Notiz, kein Geheimnis
+BODY = json.dumps(
+    {"note_id": "n1", "version": "2026-01-01T10:00:00Z", "state": "active", "note": {"title": SECRET}}
+).encode()
+TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
+TRACE = {"traceparent": f"00-{TRACE_ID}-00f067aa0ba902b7-01"}
+WAITING = "SELECT name FROM event_outbox ORDER BY position"
+
+
+@pytest.fixture(autouse=True)
+def queues() -> None:
+    """Jeder Test beginnt mit leeren Warteschlangen."""
+    empty_queues()
+
+
+@pytest.fixture(scope="module")
+def spans() -> Iterator[InMemorySpanExporter]:
+    """Alle Spans dieses Prozesses, auch die der Datenbankabfragen."""
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+    PsycopgInstrumentor().instrument()
+    yield exporter
+    PsycopgInstrumentor().uninstrument()
+
+
+@pytest.fixture
+def url() -> Iterator[str]:
+    """Eine Datenbank mit Notizen und Outbox."""
+    with empty_database() as address:
+        migrate(address, MIGRATIONS)
+        yield address
+
+
+@contextmanager
+def receiving(handler: Handler, broker: str | None = None) -> Iterator[None]:
+    """Der Empfänger läuft, solange der Block dauert."""
+    receiver = Receiver(config_of(RECEIVER, broker), EVENT, handler)
+    receiver.start()
+    try:
+        yield
+    finally:
+        receiver.stop()
+
+
+@contextmanager
+def sending(url: str, broker: str | None = None, **changes: Any) -> Iterator[None]:
+    """Der Sender läuft, solange der Block dauert."""
+    pool = open_pool(url)
+    sender = outbox.OutboxSender(pool, config_of(SENDER, broker, **changes))
+    sender.start()
+    try:
+        yield
+    finally:
+        sender.stop()
+        pool.close()
+
+
+def store(url: str, *events: Event) -> None:
+    """Speichert die Events in einer bestätigten Transaktion."""
+    with psycopg.connect(url) as connection:
+        for event in events:
+            outbox.add(connection, event)
+
+
+def numbered(number: int) -> Event:
+    return new_event(EVENT, {"number": number})
+
+
+def proxied(connected: bool = True) -> tuple[Proxy, str]:
+    """Eine Zwischenstelle vor RabbitMQ und die Adresse darüber."""
+    proxy = Proxy(os.environ["TEST_RABBITMQ_URL"], connected)
+    return proxy, f"amqp://{proxy.address}/"
+
+
+def environment(url: str, broker: str) -> dict[str, str]:
+    return {
+        "DATABASE_URL": url,
+        "RABBITMQ_URL": broker,
+        "RABBITMQ_USER": SENDER,
+        "RABBITMQ_PASSWORD": os.environ["TEST_RABBITMQ_PASSWORD"],
+        "RABBITMQ_RETRY_INTERVAL": "200ms",
+    }
+
+
+def named(spans: InMemorySpanExporter, name: str) -> ReadableSpan | None:
+    return next((span for span in spans.get_finished_spans() if span.name.startswith(name)), None)
+
+
+def test_tc_003_004_given_two_services_when_a_request_changes_a_note_then_one_trace_to_the_receiver(
+    url: str, spans: InMemorySpanExporter
+) -> None:
+    # given
+    app = create_app(environment(url, os.environ["TEST_RABBITMQ_URL"]))
+    FastAPIInstrumentor.instrument_app(app)
+    note = {"data": {"type": "notes", "attributes": {"title": "Milk"}}}
+
+    # when
+    with receiving(lambda _: None), TestClient(app) as client:
+        spans.clear()
+        answer = client.post("/notes", json=note, headers={"Content-Type": jsonapi.MEDIA_TYPE})
+        arrived = wait_until(lambda: named(spans, f"process {EVENT}") is not None)
+
+    # then
+    assert answer.status_code == 201
+    assert arrived
+    request, query, send, process = (
+        named(spans, name) for name in ("POST /notes", "INSERT", f"send {EVENT}", f"process {EVENT}")
+    )
+    assert request and query and send and process
+    assert request.context and query.context and send.context and process.context and process.parent
+    assert {span.context.trace_id for span in (query, send, process) if span.context} == {
+        request.context.trace_id
+    }
+    assert process.parent.span_id == send.context.span_id
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "rolled back"])
+def test_tc_003_008_given_a_change_with_event_when_the_transaction_ends_then_both_or_neither(
+    url: str, committed: bool
+) -> None:
+    # given
+    received: list[Delivery] = []
+    connection = psycopg.connect(url)
+    connection.execute("INSERT INTO note VALUES ('n1', now(), 'Milk')")
+    outbox.add(connection, numbered(1))
+
+    # when
+    connection.commit() if committed else connection.rollback()
+    connection.close()
+
+    # then
+    store(url, numbered(2))
+    with receiving(received.append), sending(url):
+        assert wait_until(lambda: any(json.loads(delivery.body) == {"number": 2} for delivery in received))
+    assert [json.loads(delivery.body)["number"] for delivery in received] == ([1, 2] if committed else [2])
+    assert rows(url, "SELECT id FROM note") == ([("n1",)] if committed else [])
+
+
+def test_tc_003_009_given_an_outage_and_a_restart_when_rabbitmq_is_back_then_all_arrive_in_order(
+    url: str,
+) -> None:
+    # given
+    proxy, address = proxied(connected=False)
+    with sending(url, address):
+        store(url, *map(numbered, (1, 2, 3)))
+    with sending(url, address):
+        waiting = len(rows(url, WAITING))
+
+        # when
+        proxy.restore()
+        arrived = wait_until(lambda: rows(url, WAITING) == [])
+
+    # then
+    assert waiting == 3
+    assert arrived
+    assert [json.loads(message["payload"])["number"] for message in take(QUEUE)] == [1, 2, 3]
+
+
+def test_tc_003_010_given_a_forbidden_event_first_when_sending_then_both_wait_and_the_log_names_it(
+    url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    forbidden = new_event("note.read.v1", {"title": SECRET})
+    store(url, forbidden, numbered(2))
+
+    # when
+    with sending(url):
+        reported = wait_until(
+            lambda: any(event_name(record) == "messaging.publish_failed" for record in caplog.records)
+        )
+
+    # then
+    assert reported
+    assert rows(url, WAITING) == [("note.read.v1",), (EVENT,)]
+    failure = next(record for record in caplog.records if event_name(record) == "messaging.publish_failed")
+    assert failure.levelno == logging.ERROR
+    assert vars(failure)["event"] == "note.read.v1"
+    assert vars(failure)["messaging.message.id"] == str(forbidden.id)
+    assert not mentions(caplog, SECRET)
+
+
+def event_name(record: logging.LogRecord) -> object:
+    return vars(record).get("event.name")
+
+
+def mentions(caplog: pytest.LogCaptureFixture, text: str) -> bool:
+    """Ob ein Eintrag den Text nennt, in der Meldung, einer Angabe oder der Ausnahme."""
+    return any(text in f"{vars(record)} {record.getMessage()} {record.exc_text}" for record in caplog.records)
+
+
+def test_tc_003_011_given_more_than_one_batch_when_sending_then_without_a_pause(url: str) -> None:
+    # given
+    store(url, *map(numbered, range(250)))
+
+    # when
+    with sending(url, retry_interval=timedelta(minutes=1)):
+        sent = wait_until(lambda: rows(url, WAITING) == [], patience=30)
+
+    # then
+    assert sent
+    assert depth(QUEUE) == 250
+
+
+def test_tc_003_012_given_an_event_when_sending_then_the_agreed_message(url: str) -> None:
+    # given
+    event = Event(numbered(1).id, EVENT, datetime(2026, 1, 1, tzinfo=UTC), BODY, TRACE)
+    store(url, event)
+
+    # when
+    with sending(url):
+        sent = wait_until(lambda: rows(url, WAITING) == [])
+
+    # then
+    assert sent
+    with channel_as(RECEIVER) as channel:
+        method, properties, body = channel.basic_get(QUEUE, auto_ack=True)
+    assert method and properties and body
+    assert (method.exchange, method.routing_key) == ("events", EVENT)
+    assert (properties.message_id, properties.type, properties.timestamp) == (
+        str(event.id),
+        EVENT,
+        1767225600,
+    )
+    assert (properties.delivery_mode, properties.content_type) == (2, "application/json")
+    assert properties.user_id == SENDER
+    assert str((properties.headers or {})["traceparent"]).split("-")[1] == TRACE_ID
+    assert json.loads(body) == json.loads(BODY)
+
+
+def test_tc_003_012_given_a_message_of_the_go_kit_when_receiving_then_everything_arrives() -> None:
+    # given
+    received: list[Delivery] = []
+
+    # when
+    with receiving(received.append):
+        publish(
+            RECORDED["body"].encode(),
+            RECORDED["message_id"],
+            RECORDED["headers"],
+            timestamp=RECORDED["timestamp"],
+        )
+        arrived = wait_until(lambda: bool(received))
+
+    # then
+    assert arrived
+    assert received == [
+        Delivery(
+            RECORDED["message_id"],
+            RECORDED["type"],
+            datetime.fromtimestamp(RECORDED["timestamp"], UTC),
+            1,
+            RECORDED["body"].encode(),
+        )
+    ]
+
+
+def test_tc_003_013_given_an_accepted_event_when_processing_succeeds_then_done() -> None:
+    # given
+    received: list[Delivery] = []
+
+    # when
+    with receiving(received.append):
+        publish(BODY)
+        wait_until(lambda: bool(received))
+
+    # then
+    assert len(received) == 1
+    assert (depth(QUEUE), depth(DEAD_LETTERS)) == (0, 0)
+
+
+def test_tc_003_013_given_an_accepted_event_when_the_connection_ends_meanwhile_then_it_comes_again() -> None:
+    # given
+    proxy, address = proxied()
+    received: list[Delivery] = []
+    working, go_on = Flag(), Flag()
+
+    def work(delivery: Delivery) -> None:
+        received.append(delivery)
+        working.set()
+        go_on.wait(20)
+
+    with receiving(work, address):
+        publish(BODY)
+        assert working.wait(20)
+
+        # when
+        proxy.cut()
+        go_on.set()
+        proxy.restore()
+        again = wait_until(lambda: len(received) == 2)
+
+    # then
+    assert again
+    assert [delivery.id for delivery in received] == ["m1", "m1"]
+    assert depth(QUEUE) == 0
+
+
+def failing(times: int, seen: list[tuple[int, str, bytes, str]]) -> Handler:
+    """Scheitert so oft und merkt sich je Versuch Nummer, Kennung, Inhalt und Trace."""
+
+    def handle(delivery: Delivery) -> None:
+        context = trace.get_current_span().get_span_context()
+        seen.append((delivery.attempt, delivery.id, delivery.body, f"{context.trace_id:032x}"))
+        if len(seen) <= times:
+            raise RuntimeError(f"cannot store {delivery.body.decode()}")
+
+    return handle
+
+
+@pytest.mark.parametrize(
+    ("failures", "attempts", "dead"),
+    [pytest.param(2, [1, 2, 3], 0, id="first two times"), pytest.param(99, [1, 2, 3, 4, 5], 1, id="always")],
+)
+def test_tc_003_014_given_failing_work_when_a_foreign_event_arrives_then_tried_again_then_dead_letter(
+    failures: int, attempts: list[int], dead: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    caplog.set_level(logging.INFO)
+    seen: list[tuple[int, str, bytes, str]] = []
+
+    # when
+    with receiving(failing(failures, seen)):
+        publish(BODY, headers=TRACE)
+        wait_until(lambda: len(seen) == len(attempts) and depth(DEAD_LETTERS) == dead)
+
+    # then
+    assert seen == [(attempt, "m1", BODY, TRACE_ID) for attempt in attempts]
+    assert (depth(QUEUE), depth(DEAD_LETTERS)) == (0, dead)
+    assert not mentions(caplog, SECRET)
+
+
+def test_tc_003_014_given_an_event_given_back_when_it_arrives_then_the_first_attempt_again() -> None:
+    # given
+    seen: list[tuple[int, str, bytes, str]] = []
+    with receiving(failing(5, seen)):
+        publish(BODY, headers=TRACE)
+        assert wait_until(lambda: depth(DEAD_LETTERS) == 1)
+        (message,) = take(DEAD_LETTERS)
+
+        # when
+        give_back(message)
+        arrived = wait_until(lambda: len(seen) == 6)
+
+    # then
+    assert arrived
+    assert seen[-1] == (1, "m1", BODY, TRACE_ID)
+    assert depth(DEAD_LETTERS) == 0
+
+
+def changed(**changes: object) -> bytes:
+    return json.dumps(json.loads(BODY) | changes).encode()
+
+
+@pytest.mark.parametrize(
+    ("body", "processed"),
+    [
+        pytest.param(f"{{{SECRET}".encode(), False, id="no JSON"),
+        pytest.param(changed(note={"text": SECRET}), False, id="title missing"),
+        pytest.param(changed(note={"title": 4711}), False, id="title is a number"),
+        pytest.param(changed(state=SECRET), False, id="unknown state"),
+        pytest.param(changed(colour="red"), True, id="additional field"),
+    ],
+)
+def test_tc_003_016_given_a_typed_receiver_when_an_event_arrives_then_unreadable_at_once_in_dead_letter(
+    body: bytes, processed: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    caplog.set_level(logging.INFO)
+    received: list[NoteChanged] = []
+    handler = typed(NoteChanged, lambda _, payload: received.append(payload))
+
+    # when
+    with receiving(handler):
+        publish(body)
+        wait_until(lambda: bool(received) or depth(DEAD_LETTERS) == 1)
+
+    # then
+    assert (len(received), depth(DEAD_LETTERS)) == ((1, 0) if processed else (0, 1))
+    assert not any(event_name(record) == "messaging.retry_scheduled" for record in caplog.records)
+    assert not mentions(caplog, SECRET)
+    assert not mentions(caplog, "4711")
+
+
+def test_tc_003_018_given_a_receiving_service_when_the_connection_breaks_then_answers_and_receives_again(
+    url: str,
+) -> None:
+    # given
+    proxy, address = proxied()
+    received: list[Delivery] = []
+    app = create_app(environment(url, address))
+    with receiving(received.append, address), TestClient(app) as client:
+        publish(BODY, "before")
+        assert wait_until(lambda: len(received) == 1)
+
+        # when
+        proxy.cut()
+        meanwhile = client.get("/notes").status_code
+        proxy.restore()
+        publish(BODY, "after")
+        arrived = wait_until(lambda: len(received) == 2)
+
+    # then
+    assert meanwhile == 200
+    assert arrived
+    assert received[-1].id == "after"

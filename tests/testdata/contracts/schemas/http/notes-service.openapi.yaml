@@ -1,0 +1,43 @@
+openapi: 3.1.0
+info: {title: notes-service, version: 1.0.0}
+paths:
+  /notes:
+    get:
+      responses:
+        '200':
+          description: All notes
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {type: array, items: {$ref: '#/components/schemas/Note'}}
+        '503': {$ref: '#/components/responses/Error'}
+  /notes/{id}:
+    get:
+      responses:
+        '200':
+          description: One note
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required: [data]
+                properties: {data: {$ref: '#/components/schemas/Note'}}
+components:
+  schemas:
+    Note:
+      type: object
+      required: [type, id, attributes]
+      additionalProperties: false
+      properties:
+        type: {const: notes}
+        id: {type: string}
+        attributes: {$ref: '../data/note.v1.schema.json'}
+  responses:
+    Error:
+      description: Error
+      content:
+        application/vnd.api+json:
+          schema: {type: object, required: [errors]}

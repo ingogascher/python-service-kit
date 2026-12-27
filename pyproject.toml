@@ -18,6 +18,12 @@ dependencies = ["pyjwt[crypto]>=2.15.1"]
 # Die FastAPI-Abhängigkeit (python_service_kit.fastapi) nur mit dem Zusatz: python-service-kit[fastapi].
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.168.3"]
+# Jeder weitere Teil bringt nur seine eigenen Pakete mit; ein Service wählt, was er braucht.
+logs = ["opentelemetry-api>=1.46.2"]
+messaging = ["opentelemetry-api>=1.46.2", "pika>=1.5.2", "pydantic>=2.13"]
+database = ["psycopg[binary]>=3.3.10", "psycopg-pool>=3.3.1"]
+# Die Prüfung gegen das Vertrags-Repo: nur unter den Werkzeugen der Tests einbinden.
+contracts = ["jsonschema[format-nongpl]>=4.26", "pyyaml>=6.0.5"]
 # Der Generator der Übersicht (python_service_kit.overview): ein Service bindet ihn nur unter seinen Werkzeugen ein.
 overview = ["fastapi>=0.168.3", "psycopg[binary]>=3.3.10", "pyyaml>=6.0.5"]
 
@@ -29,6 +35,17 @@ dev = [
     "fastapi==0.168.3",
     "httpx2==2.18.1",
     "psycopg[binary]==3.3.10",
+    "psycopg-pool==3.3.4",
+    "pydantic==2.14.4",
+    "pika==1.5.2",
+    "types-pika-ts==1.4.0.20261205",
+    "jsonschema[format-nongpl]==4.26.0",
+    "types-jsonschema==4.26.0.20261006",
+    "opentelemetry-distro==0.67b2",
+    "opentelemetry-exporter-otlp-proto-http==1.46.2",
+    "opentelemetry-instrumentation-fastapi==0.67b2",
+    "opentelemetry-instrumentation-psycopg==0.67b2",
+    "uvicorn==0.58.0",
     "pyyaml==6.0.5",
     "types-pyyaml==6.0.12.20261217",
     "pytest==9.2.0",
@@ -50,7 +67,10 @@ testpaths = ["tests"]
 # tests/testdata/ sind Beispiel-Services: ihre Tests liest die Übersicht, sie laufen nicht.
 norecursedirs = ["testdata"]
 addopts = "-ra"
-markers = ["database: braucht das Wegwerf-PostgreSQL des Dev-Containers (make test-integration)"]
+markers = [
+    "database: braucht das Wegwerf-PostgreSQL des Dev-Containers (make test-integration)",
+    "broker: braucht dazu das Wegwerf-RabbitMQ (make test-integration)",
+]
 
 [tool.ruff]
 line-length = 110

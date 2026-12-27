@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "note.untold.v1.schema.json",
+  "title": "note.untold.v1",
+  "type": "object"
+}

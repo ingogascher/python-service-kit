@@ -1,0 +1,12 @@
+{
+  "body": "{\"note\":{\"title\":\"Milk\"},\"note_id\":\"n1\",\"state\":\"active\",\"version\":\"2026-01-01T10:00:00Z\"}",
+  "content_type": "application/json",
+  "delivery_mode": 2,
+  "headers": {
+    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+  },
+  "message_id": "e114a1ea-12df-4550-9d0f-d1a2965b8aa9",
+  "timestamp": 1798342489,
+  "type": "note.changed.v1",
+  "user_id": "notes-service"
+}

@@ -5,8 +5,8 @@
 #   cs-fast    = alles aus cs außer der Typprüfung — die schnelle Prüfung zwischendurch, nie ein Gate-Schritt
 #
 # Jeder uv- und python-Aufruf und jede Prüfung läuft im Dev-Container (`dev-up`), nie mit lokalem Python. Vorbild:
-# user-data-service in my-entertainment, verkleinert auf eine Bibliothek — kein Broker, kein Laufzeit-Image; ein
-# Wegwerf-PostgreSQL neben dem Dev-Container nur für den Test des Datenmodells (`test-integration`).
+# user-data-service in my-entertainment, verkleinert auf eine Bibliothek — kein Laufzeit-Image;
+# Wegwerf-PostgreSQL neben dem Dev-Container und Wegwerf-RabbitMQ je Lauf nur für `test-integration`.
 
 # Alle Namen tragen die Kennung dieses Clones (Pfad des Verzeichnisses): zwei Clones teilen keinen Container, kein
 # Image, kein Netz und keinen Builder; der Paket-Cache bleibt je Kit geteilt. Werte von der Befehlszeile gehen vor.
@@ -18,6 +18,13 @@ TEST_DB       := $(PREFIX)-test-db
 TEST_NETWORK  := $(PREFIX)-dev
 # Dieselbe Version wie die Datenbanken der Service-Vorlage in my-claude-template.
 TEST_DB_IMAGE := postgres:17.12
+# Das Wegwerf-RabbitMQ von test-integration: Version des Stacks, Aufbau mit rabbitmq-setup aus go-service-kit.
+BROKER_IMAGE  := rabbitmq:4.4.1-management
+BROKER        := $(PREFIX)-rabbitmq
+BROKER_MEMORY ?= 512m
+TEST_REGISTRY := tests/testdata/contracts/schemas/event-registry.yaml
+SETUP_IMAGE   ?= $(PREFIX)-rabbitmq-setup:v0.14.0
+SETUP_SOURCE  := https://github.com/ingogascher/go-service-kit.git\#v0.14.0
 UV_VOLUME     := python-service-kit-uv
 DEV_EXEC      := docker exec $(DEV_CONTAINER)
 UV            := $(DEV_EXEC) uv
@@ -51,7 +58,7 @@ entfaellt = @echo "  $@: entfällt — $(1)"
 
 .PHONY: help test-namen quality quality-ci cs cs-fast audit tests lint format typecheck complexity dead-code duplication \
 	architecture policy deps-audit secrets outdated test-unit test-integration test-contract test-e2e coverage \
-	dev-ensure dev-up dev-down dev-shell lock update
+	rabbitmq-setup-image dev-ensure dev-up dev-down dev-shell lock update
 
 help: ## Diese Hilfe
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -123,14 +130,36 @@ tests: test-namen test-unit test-integration test-contract test-e2e coverage ## 
 test-namen: ## Namen je Clone (tests/clone-namen.sh, auf dem Host, ohne Container)
 	@bash tests/clone-namen.sh
 
-test-unit: dev-ensure ## pytest ohne Datenbank (beginnt die Abdeckung)
-	$(DEV_EXEC) pytest -m "not database" --cov --cov-report= --cov-fail-under=0
+test-unit: dev-ensure ## pytest ohne Datenbank und RabbitMQ (beginnt die Abdeckung)
+	$(DEV_EXEC) pytest -m "not database and not broker" --cov --cov-report= --cov-fail-under=0
 
-test-integration: dev-ensure ## pytest gegen das Wegwerf-PostgreSQL (ergänzt die Abdeckung)
-	$(DEV_EXEC) pytest -m database --cov --cov-append --cov-report= --cov-fail-under=0
+# RabbitMQ entsteht je Lauf neu, mit Warteschlangen, Benutzern und Rechten wie im Stack und zufälligen Passwörtern; danach
+# geht es wieder weg, auch wenn die Tests scheitern: Es zählt deren Exit-Code. TESTS wählt einzelne (`TESTS='-k 003_014'`).
+test-integration: dev-ensure rabbitmq-setup-image ## pytest gegen Wegwerf-PostgreSQL und -RabbitMQ (ergänzt die Abdeckung)
+	@admin=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); service=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); \
+	docker rm -fv $(BROKER) >/dev/null 2>&1; \
+	docker run -d --name $(BROKER) $(LABEL_DEV) --memory=$(BROKER_MEMORY) --network $(TEST_NETWORK) \
+		-e RABBITMQ_DEFAULT_USER=admin -e RABBITMQ_DEFAULT_PASS=$$admin $(BROKER_IMAGE) >/dev/null \
+	&& docker run --rm $(LABEL_DEV) --network $(TEST_NETWORK) \
+		-v "$(CURDIR)/$(TEST_REGISTRY):/registry/event-registry.yaml:ro" -e EVENT_REGISTRY=/registry/event-registry.yaml \
+		-e RABBITMQ_MANAGEMENT_URL=http://$(BROKER):15672 -e RABBITMQ_DEFAULT_USER=admin -e RABBITMQ_DEFAULT_PASS=$$admin \
+		-e RABBITMQ_STACK_SERVICES="notes-service reader-service" -e RABBITMQ_SETUP_TIMEOUT=120s \
+		-e NOTES_SERVICE_RABBITMQ_PASSWORD=$$service -e READER_SERVICE_RABBITMQ_PASSWORD=$$service \
+		-e OTEL_SERVICE_NAME=rabbitmq-setup -e OTEL_TRACES_EXPORTER=none \
+		-e OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=test $(SETUP_IMAGE) \
+	&& docker exec -e TEST_RABBITMQ_URL=amqp://$(BROKER):5672/ -e TEST_RABBITMQ_PASSWORD=$$service \
+		-e TEST_RABBITMQ_MANAGEMENT_URL=http://$(BROKER):15672 -e TEST_RABBITMQ_ADMIN_PASSWORD=$$admin $(DEV_CONTAINER) \
+		pytest -m "database or broker" --cov --cov-append --cov-report= --cov-fail-under=0 $(TESTS); \
+	status=$$?; docker rm -fv $(BROKER) >/dev/null 2>&1; exit $$status
+
+# Einmal aus dem Tag von go-service-kit gebaut (ohne Cache, räumt auf wie jeder Build), danach wiederverwendet.
+rabbitmq-setup-image: ## Image von rabbitmq-setup (go-service-kit) für die Tests bauen, wenn es fehlt
+	@docker image inspect $(SETUP_IMAGE) >/dev/null 2>&1 || { $(ENSURE_BUILDER); $(FREE_BUILD_CACHE); \
+		$(BUILD) $(LABEL_DEV) --target runtime -f cmd/rabbitmq-setup/Dockerfile -t $(SETUP_IMAGE) '$(SETUP_SOURCE)'; \
+		status=$$?; $(FREE_BUILD_CACHE); exit $$status; }
 
 test-contract:
-	$(call entfaellt,noch keine Events; der Vertrag mit dem Auth-Service läuft in test-unit (tests/test_contract.py))
+	$(call entfaellt,die Verträge laufen in test-unit (tests/test_contract.py und tests/test_contracts.py))
 
 test-e2e:
 	$(call entfaellt,Bibliothek ohne laufende Anwendung)

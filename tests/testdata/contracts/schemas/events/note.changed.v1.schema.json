@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "note.changed.v1.schema.json",
+  "title": "note.changed.v1",
+  "description": "A note is new or changed.",
+  "type": "object",
+  "required": [
+    "note_id",
+    "version",
+    "state",
+    "note"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "note_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "state": {
+      "enum": [
+        "active",
+        "withdrawn"
+      ]
+    },
+    "note": {
+      "$ref": "../data/note.v1.schema.json"
+    }
+  }
+}

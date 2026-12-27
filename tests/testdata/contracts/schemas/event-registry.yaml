@@ -1,0 +1,7 @@
+events:
+  note.changed.v1:
+    publisher: notes-service
+    consumers: [reader-service]
+  note.read.v1:
+    publisher: reader-service
+    consumers: []
