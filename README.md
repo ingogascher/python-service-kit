@@ -173,7 +173,7 @@ OTLP-Exporter und die Instrumentierung seiner Bibliotheken ein. Senden und Verar
 
 | Aufruf | Was |
 |---|---|
-| `migrate(url, Path("migrations"))` | jede neue Datei `*.sql` nach der Nummer am Anfang ihres Namens, je eine Transaktion; scheitert eine, bleibt von ihr nichts und `MigrationFailed` nennt sie |
+| `migrate(url, Path("migrations"))` | jede neue Datei `*.sql` nach der Nummer am Anfang ihres Namens, je eine Transaktion; scheitert eine, bleibt von ihr nichts und `MigrationFailed` nennt sie; eigenes `BEGIN` oder `COMMIT` in der Datei lehnt es ab |
 | `open_pool(url)` | Verbindungen; `with pool.connection() as connection:` ist eine Transaktion |
 | `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
 | `keep_newest(connection, "note", key="id", version="version", row={…})` | speichert, wenn unter dem Schlüssel nichts Neueres steht; so schaden doppelte, verspätete und vertauschte Events nicht |
@@ -203,7 +203,8 @@ receiver.start()
 
 Wirft `store`, kommt das Event nach 30 Sekunden, 1, 2 und 4 Minuten erneut, danach liegt es in der Fehler-Warteschlange;
 ein unlesbares (`Unreadable`, von `typed` bei fehlenden und falschen Feldern) sofort. Lässt sich eine Wiederholung nicht
-ablegen, geht nur dieses Event zurück. Unbekannte Felder stören nicht. Kein
+ablegen, geht nur dieses Event zurück. Unbekannte Felder stören nicht, Werte vom falschen Typ schon (`"5"` ist keine Zahl). Ein
+Feld ohne Wert (`None`) fehlt im gesendeten Event. Kein
 Logeintrag des Kits nennt den Inhalt. Fällt RabbitMQ aus, läuft der Service weiter und verbindet sich alle `RABBITMQ_RETRY_INTERVAL`
 (Vorgabe 5 Sekunden) neu; gespeicherte Events gehen danach in ihrer Reihenfolge hinaus.
 

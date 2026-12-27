@@ -52,10 +52,12 @@ class Settings:
         return timedelta(seconds=seconds)
 
     def address(self, name: str, *schemes: str) -> str:
-        """Eine Adresse mit einem dieser Schemata und ohne Zugangsdaten: die stehen in eigenen Variablen."""
+        """Eine Adresse mit einem dieser Schemata ohne `?…` und ohne Zugangsdaten: die stehen in eigenen
+        Variablen.
+        """
         value = self.text(name)
         if value and not _is_plain_address(value, schemes):
-            self._problems.append(f"{name} (want {schemes[0]}://host… without user and password)")
+            self._problems.append(f"{name} (want {schemes[0]}://host… without user, password and query)")
         return value
 
     def check(self) -> None:
@@ -67,6 +69,7 @@ class Settings:
 def _is_plain_address(value: str, schemes: tuple[str, ...]) -> bool:
     try:
         parts = urlsplit(value)
+        _ = parts.port  # wirft bei einem ungültigen Port
     except ValueError:
         return False
-    return parts.scheme in schemes and bool(parts.hostname) and "@" not in parts.netloc
+    return parts.scheme in schemes and bool(parts.hostname) and "@" not in parts.netloc and not parts.query

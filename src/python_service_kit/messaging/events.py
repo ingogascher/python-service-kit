@@ -48,7 +48,11 @@ type Handler = Callable[[Delivery], None]
 
 
 def new_event(name: str, payload: BaseModel | Mapping[str, object]) -> Event:
-    """Ein Event mit neuer Kennung, jetzt entstanden, im Trace des laufenden Aufrufs."""
+    """Ein Event mit neuer Kennung, jetzt entstanden, im Trace des laufenden Aufrufs.
+
+    Ein Feld ohne Wert (`None`) fehlt im Inhalt; verlangt der Vertrag dort `null`, den Inhalt als Mapping
+    übergeben.
+    """
     trace: dict[str, str] = {}
     propagate.inject(trace)
     if isinstance(payload, BaseModel):
@@ -67,7 +71,7 @@ def typed[P: BaseModel](model: type[P], handle: Callable[[Delivery, P], None]) -
 
     def read_and_handle(delivery: Delivery) -> None:
         try:
-            payload = model.model_validate_json(delivery.body)
+            payload = model.model_validate_json(delivery.body, strict=True)
         except ValidationError as error:
             raise Unreadable(_places(error, fields)) from None
         handle(delivery, payload)

@@ -60,7 +60,7 @@ class Contracts:
         self, api: str, method: str, path: str, status: int, media_type: str, body: bytes
     ) -> None:
         """Eine Antwort des Service `api` (`http/<api>.openapi.yaml`); eine ohne Inhalt nennt keinen
-        Medientyp.
+        Medientyp. Geprüft wird nur Inhalt in JSON, für den der Vertrag ein Schema hat.
         """
         what = f"{method} {path} {status}"
         file = self._existing(self._root / "http" / f"{api}.openapi.yaml", f"API {api}")
@@ -71,7 +71,8 @@ class Contracts:
             return
         if media_type not in content:
             raise ContractViolation(f"{what}: the contract does not know the media type {media_type!r}")
-        self._check(f"{place}/content/{_escape(media_type)}/schema", _json(body, what), what)
+        if "schema" in content[media_type] and _is_json(media_type):
+            self._check(f"{place}/content/{_escape(media_type)}/schema", _json(body, what), what)
 
     def samples(self, event: str) -> list[Sample]:
         """Alle Beispiele und Gegenbeispiele des Events; fehlt eine der beiden Arten, scheitert der Test."""
@@ -173,6 +174,10 @@ def _json(text: str | bytes, what: str) -> object:
         return json.loads(text)
     except ValueError as error:
         raise ContractViolation(f"{what}: not JSON") from error
+
+
+def _is_json(media_type: str) -> bool:
+    return media_type == "application/json" or media_type.endswith("+json")
 
 
 def _escape(step: str) -> str:

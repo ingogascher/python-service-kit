@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from python_service_kit.migrations import by_number
 from python_service_kit.overview.project import files
 
 TABLE_STATEMENT = re.compile(
@@ -14,7 +15,7 @@ TABLE_STATEMENT = re.compile(
 
 @dataclass(frozen=True)
 class Migrations:
-    """Die `.sql`-Dateien der Verzeichnisse namens `migrations`, in der Reihenfolge ihrer Namen."""
+    """Die `.sql`-Dateien der Verzeichnisse namens `migrations`, in der Reihenfolge ihrer Nummer."""
 
     root: Path
     files: tuple[Path, ...]
@@ -47,4 +48,5 @@ class Migrations:
 
 def find_migrations(root: Path) -> Migrations:
     """Die Migrationen des Service unter `root`; keine, wenn er keine Datenbank hat."""
-    return Migrations(root, tuple(file for file in files(root, "*.sql") if file.parent.name == "migrations"))
+    found = (file for file in files(root, "*.sql") if file.parent.name == "migrations")
+    return Migrations(root, tuple(sorted(found, key=by_number)))

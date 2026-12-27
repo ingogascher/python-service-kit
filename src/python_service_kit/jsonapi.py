@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 _LOG = logging.getLogger(__name__)
+_WITHOUT_CONTENT = {204, 205, 304}
 
 MEDIA_TYPE = "application/vnd.api+json"
 
@@ -101,8 +102,10 @@ def _answer(
     return JsonApiResponse({"errors": errors}, status, headers)
 
 
-async def _http_error(_: Request, error: Exception) -> JsonApiResponse:
+async def _http_error(_: Request, error: Exception) -> Response:
     assert isinstance(error, HTTPException)  # noqa: S101 — so angemeldet
+    if error.status_code in _WITHOUT_CONTENT:
+        return Response(status_code=error.status_code, headers=error.headers)
     title = error.detail if isinstance(error.detail, str) else None
     return _answer(error.status_code, [_error(error.status_code, title)], error.headers)
 

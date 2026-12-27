@@ -15,12 +15,19 @@ from psycopg import sql
 from psycopg.pq import ExecStatus
 from psycopg_pool import ConnectionPool
 
+from python_service_kit.migrations import by_number
+
 type Connection = psycopg.Connection[tuple[Any, ...]]
 type Pool = ConnectionPool[Connection]
 
 PING_TIMEOUT = timedelta(seconds=4)
 # Zwei gleichzeitig startende Instanzen wenden eine Migration nicht doppelt an.
 _MIGRATION_LOCK = 3700037
+# Rümpfe von Funktionen ($$ … $$) und Kommentare: Dort beendet BEGIN oder END keine Transaktion.
+_NO_STATEMENT = re.compile(r"\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_TRANSACTION = re.compile(
+    r"(?:^|;)\s*(?:BEGIN|START\s+TRANSACTION|COMMIT|END|ROLLBACK|ABORT)\b(?!\s+TO\b)", re.IGNORECASE
+)
 _BOOKKEEPING = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     name text PRIMARY KEY,
@@ -86,21 +93,24 @@ def migrate(url: str, directory: Path) -> list[str]:
         connection.execute("SELECT pg_advisory_lock(%s)", (_MIGRATION_LOCK,))
         connection.execute(_BOOKKEEPING)
         done = {name for (name,) in connection.execute("SELECT name FROM schema_migrations")}
-        for path in sorted(directory.glob("*.sql"), key=_number):
+        for path in sorted(directory.glob("*.sql"), key=by_number):
             if path.name not in done:
                 _apply(connection, path)
                 applied.append(path.name)
     return applied
 
 
-def _number(path: Path) -> tuple[float, str]:
-    """Die Nummer am Anfang des Namens, dann der Name; eine Datei ohne Nummer kommt zuletzt."""
-    digits = re.match(r"\d+", path.name)
-    return (int(digits[0]) if digits else float("inf")), path.name
+def _ends_transaction(statements: str) -> bool:
+    """Ob die Datei selbst eine Transaktion steuert; im Rumpf einer Funktion und in Kommentaren zählt es
+    nicht.
+    """
+    return _TRANSACTION.search(_NO_STATEMENT.sub(" ", statements)) is not None
 
 
 def _apply(connection: Connection, path: Path) -> None:
     """Eine Datei und ihr Eintrag in einer Transaktion."""
+    if _ends_transaction(path.read_text(encoding="utf-8")):
+        raise MigrationFailed(f"migration {path.name} not applied: it must not begin or end a transaction")
     try:
         with connection.transaction():
             connection.execute(path.read_bytes())
@@ -120,7 +130,8 @@ def keep_newest(
     columns = [sql.Identifier(name) for name in row]
     statement = sql.SQL(
         "INSERT INTO {table} AS kept ({columns}) VALUES ({values}) ON CONFLICT ({key})"
-        " DO UPDATE SET {updates} WHERE kept.{version} <= excluded.{version}"
+        " DO UPDATE SET {updates} WHERE kept.{version} IS NULL"
+        " OR kept.{version} <= excluded.{version}"
     ).format(
         table=sql.Identifier(*table.split(".")),
         columns=sql.SQL(", ").join(columns),
