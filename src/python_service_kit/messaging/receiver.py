@@ -124,7 +124,7 @@ class Receiver(ConnectionThread):
             if round_.incoming.is_closed:
                 raise AMQPChannelError("receiving ended")  # RabbitMQ stellt es neu zu, nicht auch noch wir
             retry = _retry_properties(delivery, properties, int(delay.total_seconds() * 1000))
-            if not self._send_retry(round_, delivery, body, retry):
+            if not self._send_retry(round_, delivery, body, retry, error):
                 round_.incoming.basic_reject(tag, requeue=True)
                 return
             round_.incoming.basic_ack(tag)
@@ -137,7 +137,12 @@ class Receiver(ConnectionThread):
             )
 
     def _send_retry(
-        self, round_: _Round, delivery: Delivery, body: bytes, properties: pika.BasicProperties
+        self,
+        round_: _Round,
+        delivery: Delivery,
+        body: bytes,
+        properties: pika.BasicProperties,
+        cause: Exception,
     ) -> bool:
         """Legt das Event für den nächsten Versuch ab; ob das gelang.
 
@@ -148,9 +153,8 @@ class Receiver(ConnectionThread):
         try:
             round_.retries.publish(RETRY_EXCHANGE, queue, body, properties, mandatory=True)
         except AMQPError as error:
-            self._report(
-                logging.ERROR, "retry not stored; the event goes back", "retry_failed", delivery, error
-            )
+            message = f"retry not stored ({type(error).__name__}); the event goes back"
+            self._report(logging.ERROR, message, "retry_failed", delivery, cause)
             round_.renew_retries()
             return False
         return True

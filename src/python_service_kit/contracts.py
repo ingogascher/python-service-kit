@@ -135,7 +135,7 @@ class Contracts:
 
 def _is_unknown_field(error: ValidationError) -> bool:
     """Ob nur ein unbekanntes Feld stört; bei `anyOf` und `oneOf` genügt das in einer der Möglichkeiten."""
-    if error.validator in _UNKNOWN_FIELD:
+    if error.validator in _UNKNOWN_FIELD and error.validator_value is False:
         return True
     branches: dict[object, list[ValidationError]] = {}
     for inner in error.context or ():

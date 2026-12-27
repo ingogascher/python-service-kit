@@ -1,14 +1,18 @@
 """PostgreSQL eines Service (Zusatz `[database]`): Verbindungen, Gesundheit, Migrationen, neuester Stand."""
 
-import asyncio
 import re
 from collections.abc import Mapping
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from select import POLLIN, poll
+from threading import Thread
 from typing import Any
 
 import psycopg
 from psycopg import sql
+from psycopg.pq import ExecStatus
 from psycopg_pool import ConnectionPool
 
 type Connection = psycopg.Connection[tuple[Any, ...]]
@@ -44,29 +48,35 @@ def open_pool(url: str, max_size: int = 10) -> Pool:
 
 def answers(url: str) -> bool:
     """Ob die Datenbank innerhalb von `PING_TIMEOUT` antwortet, geprüft mit einer eigenen, frischen
-    Verbindung. Nicht aus einer Coroutine aufrufen.
+    Verbindung.
+
+    Der eigene Thread begrenzt auch, was sich nicht abbrechen lässt, etwa eine hängende Namensauflösung.
     """
+    answer: SimpleQueue[bool] = SimpleQueue()
+    Thread(target=lambda: answer.put(_replies(url)), name="database-ping", daemon=True).start()
     try:
-        # Die Frist gilt für alles zusammen; `connect_timeout` gälte je Adresse und nicht für die Abfrage.
-        asyncio.run(asyncio.wait_for(_ping(url), PING_TIMEOUT.total_seconds()))
-    except psycopg.Error, OSError:  # auch TimeoutError
+        return answer.get(timeout=PING_TIMEOUT.total_seconds())
+    except Empty:
         return False
-    return True
 
 
-async def _ping(url: str) -> None:
-    """Wartet auf die Antwort, ohne `execute`: Abgebrochen wartet das bis zu 5 Sekunden auf die Datenbank."""
-    connection = await psycopg.AsyncConnection.connect(url)
-    answered = asyncio.Event()
-    loop, socket = asyncio.get_running_loop(), connection.fileno()
+def _replies(url: str) -> bool:
+    """Fragt ohne `execute`: Das wartete auf eine verstummte Datenbank ohne Ende."""
+    seconds = PING_TIMEOUT.total_seconds()
     try:
-        connection.pgconn.send_query(b"SELECT 1")
-        loop.add_reader(socket, answered.set)
-        await answered.wait()
-        connection.pgconn.consume_input()  # wirft, wenn die Verbindung stattdessen endete
-    finally:
-        loop.remove_reader(socket)
-        await connection.close()
+        connection = psycopg.connect(url, autocommit=True, connect_timeout=int(seconds))
+        with closing(connection):
+            server, ready = connection.pgconn, poll()
+            ready.register(server.socket, POLLIN)
+            server.send_query(b"SELECT 1")
+            while server.is_busy():
+                if not ready.poll(seconds * 1000):
+                    return False
+                server.consume_input()
+            result = server.get_result()
+            return result is not None and result.status == ExecStatus.TUPLES_OK
+    except psycopg.Error:
+        return False
 
 
 def migrate(url: str, directory: Path) -> list[str]:

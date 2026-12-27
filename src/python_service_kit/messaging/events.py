@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from opentelemetry import propagate
 from pydantic import BaseModel, ValidationError
+from pydantic.errors import PydanticInvalidForJsonSchema
 
 EVENTS_EXCHANGE = "events"
 RETRY_EXCHANGE = "events.retry"
@@ -76,7 +77,10 @@ def typed[P: BaseModel](model: type[P], handle: Callable[[Delivery, P], None]) -
 
 def _field_names(model: type[BaseModel]) -> frozenset[str]:
     """Die Namen aller Felder, auch der eingebetteten, wie sie im Inhalt stehen."""
-    schema = model.model_json_schema()
+    try:
+        schema = model.model_json_schema()
+    except PydanticInvalidForJsonSchema:  # lesbar, aber nicht beschreibbar: dann heißt jede Stelle `*`
+        return frozenset()
     parts = (schema, *schema.get("$defs", {}).values())
     return frozenset(name for part in parts for name in part.get("properties", {}))
 

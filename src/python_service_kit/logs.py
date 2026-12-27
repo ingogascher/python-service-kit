@@ -247,8 +247,9 @@ def _sort_extra(record: logging.LogRecord, truncated: list[str]) -> tuple[Entry,
         if name in _PYTHON_FIELDS:
             continue
         rule = _CONTRACT_FIELDS.get(name)
-        if rule is not None and rule(short := _cut(value, name, _CUT_FIELDS.get(name), truncated)):
+        if rule is not None and rule(short := _cut(value, _CUT_FIELDS.get(name))):
             known[name] = short
+            truncated += [name] if short != value else []
         elif rule is None and _is_attribute_name(name):
             attributes[name] = _attribute(name, value, truncated)
         else:
@@ -260,12 +261,9 @@ def _is_attribute_name(name: str) -> bool:
     return name not in _OWN_FIELDS and len(name) <= _NAME_MAX and _NAME.fullmatch(name) is not None
 
 
-def _cut(value: object, field: str, longest: int | None, truncated: list[str]) -> object:
-    """Ein Text höchstens so lang wie erlaubt; ist er länger, steht das Feld danach in `truncated`."""
-    if longest is None or not isinstance(value, str) or len(value) <= longest:
-        return value
-    truncated.append(field)
-    return value[:longest]
+def _cut(value: object, longest: int | None) -> object:
+    """Ein Text höchstens so lang wie erlaubt, alles andere unverändert."""
+    return value[:longest] if isinstance(value, str) else value
 
 
 def _attribute(name: str, value: object, truncated: list[str]) -> object:
@@ -274,7 +272,10 @@ def _attribute(name: str, value: object, truncated: list[str]) -> object:
         return value
     if isinstance(value, list | tuple) and len(value) <= _LONGEST_LIST and all(map(_is_plain, value)):
         return list(value)
-    return _cut(str(value), f"attributes.{name}", _LONGEST["message"], truncated)
+    text = str(value)
+    if len(text) > _LONGEST["message"]:
+        truncated.append(f"attributes.{name}")
+    return text[: _LONGEST["message"]]
 
 
 def _is_plain(value: object) -> bool:

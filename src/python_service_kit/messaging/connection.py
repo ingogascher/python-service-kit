@@ -88,7 +88,7 @@ class ConnectionThread(ABC):
                     extra={
                         "event.name": "messaging.connection_failed",
                         "error.type": type(error).__name__,
-                        "error.reason": str(error),
+                        "error.reason": str(error) or repr(error),  # pika nennt den Grund oft nur dort
                     },
                 )
             except Exception:
