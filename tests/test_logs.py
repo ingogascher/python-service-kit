@@ -243,7 +243,9 @@ def test_tc_003_001_given_a_missing_setting_when_the_process_ends_then_one_line_
     command = [sys.executable, "-c", STARTS_WITHOUT_A_SETTING]
 
     # when
-    ended = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+    ended = subprocess.run(  # noqa: S603 — fester Befehl aus diesem Test
+        command, capture_output=True, text=True, timeout=30, check=False
+    )
 
     # then
     assert (ended.returncode, ended.stderr) == (1, "")

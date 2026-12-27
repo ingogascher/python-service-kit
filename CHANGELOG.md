@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 — 2026-12-27
+
+- `logs.configure(settings=…)` nennt fehlende Einstellungen des Service und der Logs auf einmal. Eine Ausnahme, die den Prozess beendet,
+  steht jetzt als Zeile nach dem Vertrag auf stdout statt als Text auf stderr.
+- `Settings.address` nimmt eine Vorgabe (`default=…`).
+- Kann der Empfänger ein Event nicht erledigen, nennt die Zeile dessen Name und Kennung.
+
 ## 0.6.0 — 2026-12-27
 
 Alles, was ein Python-Service außer seinem Fachgebiet braucht; jeder Teil lädt allein, mit einem eigenen Zusatz.

@@ -97,7 +97,13 @@ class Receiver(ConnectionThread):
             except Exception as error:  # noqa: BLE001 — pika verschluckte ihn, und das Event bliebe liegen
                 _LOG.error(
                     "event not settled; it comes again",
-                    extra={"event.name": "messaging.settle_failed", "error.type": type(error).__name__},
+                    extra={
+                        "event.name": "messaging.settle_failed",
+                        "messaging.message.id": str(properties.message_id or ""),
+                        "messaging.destination.name": self._queue,
+                        "event": str(properties.type or self._event),
+                        "error.type": type(error).__name__,
+                    },
                 )
                 self._give_up(round_)
 

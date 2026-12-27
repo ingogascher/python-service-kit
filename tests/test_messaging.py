@@ -591,7 +591,8 @@ def test_tc_003_018_given_an_event_in_process_when_the_connection_breaks_then_th
         proxy.restore()
 
     # then
-    assert [(line["event"], line["messaging.message.id"]) for line in unsettled(caplog)[:1]] == [(EVENT, "m7")]
+    line = unsettled(caplog)[0]
+    assert (line["event"], line["messaging.message.id"]) == (EVENT, "m7")
 
 
 def unsettled(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:

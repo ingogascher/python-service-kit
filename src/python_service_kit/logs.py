@@ -15,6 +15,7 @@ import traceback
 import urllib.parse
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from types import TracebackType
 
 from opentelemetry import trace
 
@@ -118,9 +119,9 @@ class LogContractFormatter(logging.Formatter):
     weg und wird gezählt (`log.dropped_attributes`).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, origin: Entry) -> None:
         super().__init__()
-        self._origin = _origin(os.environ)
+        self._origin = origin
 
     def format(self, record: logging.LogRecord) -> str:
         """Die Zeile; scheitert das Formatieren selbst, eine Zeile ohne `extra`."""
@@ -151,19 +152,16 @@ def _line(entry: Entry) -> str:
     return json.dumps(entry, ensure_ascii=False).encode("utf-8", "replace").decode("utf-8")
 
 
-def _origin(env: Mapping[str, str]) -> Entry:
-    """Name, Version und Umgebung; fehlt etwas oder verbietet es der Vertrag, startet der
-    Service nicht.
-    """
-    settings = Settings(env)
+def _origin(settings: Settings) -> Entry:
+    """Name, Version und Umgebung; was fehlt oder der Vertrag verbietet, merkt sich `settings`."""
     name = settings.matching(
         "OTEL_SERVICE_NAME", r"[a-z][a-z0-9-]{0,62}", "up to 63 lowercase letters, digits and -"
     )
-    pairs = (
-        pair.split("=", 1) for pair in settings.text("OTEL_RESOURCE_ATTRIBUTES").split(",") if "=" in pair
-    )
+    attributes = settings.text("OTEL_RESOURCE_ATTRIBUTES")
+    if not attributes:
+        return {}
+    pairs = (pair.split("=", 1) for pair in attributes.split(",") if "=" in pair)
     resource = {key.strip(): urllib.parse.unquote(value.strip()) for key, value in pairs}
-    settings.check()
     inner = Settings({f"OTEL_RESOURCE_ATTRIBUTES {key}": value for key, value in resource.items()})
     origin: Entry = {
         "service.name": name,
@@ -176,7 +174,7 @@ def _origin(env: Mapping[str, str]) -> Entry:
             "dev, test, staging or prod",
         ),
     }
-    inner.check()
+    settings.adopt(inner)
     return origin
 
 
@@ -296,13 +294,33 @@ def _limit(attributes: Entry, truncated: list[str], dropped: int) -> Entry:
     return limited
 
 
-def configure(level: int = logging.INFO) -> None:
-    """Der ganze Prozess loggt nach dem Vertrag auf stdout; ersetzt alle anderen Handler.
+def configure(level: int = logging.INFO, settings: Settings | None = None) -> None:
+    """Der ganze Prozess loggt nach dem Vertrag auf stdout, auch die Ausnahme, die ihn beendet; ersetzt alle
+    anderen Handler.
 
-    Uvicorn danach mit `log_config=None` starten, sonst setzt es seine eigenen Handler wieder ein.
+    Mit den gelesenen, noch nicht geprüften `settings` des Service nennt `InvalidSettings` alles Fehlende auf
+    einmal. Uvicorn danach mit `log_config=None` starten, sonst setzt es seine eigenen Handler wieder ein.
     """
+    reading = Settings(os.environ)
+    origin = _origin(reading)
+    if reading.valid:
+        _install(level, origin)
+    everything = settings or Settings({})
+    everything.adopt(reading)
+    everything.check()
+
+
+def _install(level: int, origin: Entry) -> None:
     handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(LogContractFormatter())
+    handler.setFormatter(LogContractFormatter(origin))
     logging.basicConfig(level=level, handlers=[handler], force=True)
     for name in _QUIET:
         logging.getLogger(name).setLevel(logging.WARNING)
+    sys.excepthook = _log_the_end
+
+
+def _log_the_end(kind: type[BaseException], error: BaseException, stack: TracebackType | None) -> None:
+    if issubclass(kind, KeyboardInterrupt):
+        sys.__excepthook__(kind, error, stack)
+        return
+    logging.getLogger(__name__).critical("the process ends", exc_info=(kind, error, stack))

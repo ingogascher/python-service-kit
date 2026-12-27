@@ -23,14 +23,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie):
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.1"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.1",
 ]
 ```
 
@@ -147,22 +147,26 @@ Ein Service mit allem zusammen: `tests/notes_service.py` (Notizen mit JSON:API, 
 settings = Settings(os.environ)
 url = settings.text("DATABASE_URL")
 timeout = settings.duration("FETCH_TIMEOUT", timedelta(seconds=5))  # 5s, 1h30m, 500ms
+source = settings.address("SOURCE_URL", "https", default="https://example.org/api")
 broker = RabbitConfig.from_settings(settings)
-settings.check()  # wirft InvalidSettings mit allen fehlenden und ungültigen Variablen, ohne ihre Werte
+logs.configure(settings=settings)  # ohne [logs]: settings.check()
 ```
+
+Fehlt etwas oder ist es ungültig, werfen `check` und `configure` `InvalidSettings` mit allen betroffenen Variablen auf einmal, ohne
+ihre Werte; `configure` nennt dazu die für die Logs. Vorher nichts mit den Werten tun.
 
 ### Logs und Traces
 
 ```python
-logs.configure()
+logs.configure(settings=settings)
 uvicorn.run(app, host="0.0.0.0", port=8080, log_config=None)
 ```
 
 `configure` ersetzt die Ausgabe für alles, was über `logging` läuft, auch Uvicorn und andere Bibliotheken; ohne
-`log_config=None` setzt Uvicorn seine eigene wieder ein. Nicht erfasst sind Bibliotheken mit eigenem Handler und eine
-Ausnahme, die den Prozess beendet: Python schreibt sie auf stderr. Name, Version und Umgebung kommen aus `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`
+`log_config=None` setzt Uvicorn seine eigene wieder ein. Eine Ausnahme, die den Prozess beendet, steht als
+Zeile mit der Stufe FATAL dabei. Nicht erfasst sind Bibliotheken mit eigenem Handler. Name, Version und Umgebung kommen aus `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`
 (`service.version`, `deployment.environment.name`); fehlt etwas davon oder verbietet es der Vertrag, startet der
-Service nicht. Eigene Angaben gehen als
+Service nicht; nur dann steht der Grund auf stderr, denn ohne sie gibt es keine gültige Zeile. Eigene Angaben gehen als
 `extra={"event.name": "note.stored", "count": 3}` mit; was der Vertrag nicht erlaubt, fällt weg und wird in
 `log.dropped_attributes` gezählt.
 
@@ -251,7 +255,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.1",
 ]
 ```
 

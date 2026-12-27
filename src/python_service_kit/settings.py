@@ -51,14 +51,23 @@ class Settings:
             return timedelta()
         return timedelta(seconds=seconds)
 
-    def address(self, name: str, *schemes: str) -> str:
+    def address(self, name: str, *schemes: str, default: str | None = None) -> str:
         """Eine Adresse mit einem dieser Schemata ohne `?…` und ohne Zugangsdaten: die stehen in eigenen
-        Variablen.
+        Variablen. Ohne Vorgabe ist sie nötig.
         """
-        value = self.text(name)
+        value = self.text(name, default)
         if value and not _is_plain_address(value, schemes):
             self._problems.append(f"{name} (want {schemes[0]}://host… without user, password and query)")
         return value
+
+    @property
+    def valid(self) -> bool:
+        """Ob bisher alles Gelesene da und gültig ist."""
+        return not self._problems
+
+    def adopt(self, other: Settings) -> None:
+        """Übernimmt die Fehler einer anderen Lesung, damit `check` alle zusammen nennt."""
+        self._problems += other._problems
 
     def check(self) -> None:
         """Wirft `InvalidSettings`, wenn eine gelesene Einstellung fehlt oder ungültig ist."""
