@@ -2,15 +2,20 @@
 
 import json
 import logging
+import threading
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
 
 from python_service_kit.contracts import Contracts
 from python_service_kit.logs import configure
+from python_service_kit.settings import InvalidSettings
+from tests.support import result_of
 
 REPOSITORY = Path(__file__).parent / "testdata" / "contracts"
 LOG = logging.getLogger("tests.service")
@@ -93,6 +98,35 @@ def log_an_exception() -> None:
         pytest.param(
             lambda: LOG.info("%d notes", "many"), {"message": "%d notes"}, [], id="placeholder does not fit"
         ),
+        pytest.param(
+            lambda: LOG.info("name \ud800", extra={"file": "\udcff"}),
+            {"message": "name ?", "attributes": {"file": "?"}},
+            [],
+            id="character without an encoding",
+        ),
+        pytest.param(
+            lambda: LOG.info("x", extra={"url.path": "/" + "x" * 3000}),
+            {"url.path": "/" + "x" * 2047, "attributes": {"log.truncated": ["url.path"]}},
+            [],
+            id="path too long",
+        ),
+        pytest.param(
+            lambda: LOG.info("x", extra={"note": {"title": "x" * 20000}}),
+            {
+                "attributes": {
+                    "note": str({"title": "x" * 20000})[:16384],
+                    "log.truncated": ["attributes.note"],
+                }
+            },
+            [],
+            id="object too long",
+        ),
+        pytest.param(
+            lambda: LOG.info("x", stack_info=True),
+            {"attributes": {"log.dropped_attributes": 1}},
+            [],
+            id="stack without exception",
+        ),
     ],
 )
 def test_tc_003_001_given_a_service_when_logging_then_one_line_after_the_contract(
@@ -113,3 +147,56 @@ def test_tc_003_001_given_a_service_when_logging_then_one_line_after_the_contrac
     entry = json.loads(line)
     assert {field: entry.get(field) for field in ORIGIN | expected} == ORIGIN | expected
     assert all(field in entry for field in present)
+
+
+class Answering(BaseHTTPRequestHandler):
+    """Antwortet auf jede Anfrage, ohne selbst etwas auszugeben."""
+
+    def do_GET(self) -> None:  # noqa: N802 — Name aus der Standardbibliothek
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *_: object) -> None:
+        """Still."""
+
+
+def test_tc_003_001_given_a_service_when_fetching_an_address_then_no_line_names_its_query(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # given
+    configure()
+    with HTTPServer(("127.0.0.1", 0), Answering) as server:
+        threading.Thread(target=server.handle_request, daemon=True).start()
+
+        # when
+        answer = httpx2.get(f"http://127.0.0.1:{server.server_port}/notes?token=hidden-value")
+
+    # then
+    assert answer.status_code == 204
+    assert "hidden-value" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("name", "version", "environment", "named"),
+    [
+        pytest.param("Notes_Service", "1", "test", "OTEL_SERVICE_NAME", id="name"),
+        pytest.param("notes-service", "1" * 65, "test", "service.version", id="version"),
+        pytest.param("notes-service", "1", "production", "deployment.environment.name", id="environment"),
+    ],
+)
+def test_tc_003_003_given_an_origin_the_contract_forbids_when_starting_then_it_is_named(
+    monkeypatch: pytest.MonkeyPatch, name: str, version: str, environment: str, named: str
+) -> None:
+    # given
+    monkeypatch.setenv("OTEL_SERVICE_NAME", name)
+    monkeypatch.setenv(
+        "OTEL_RESOURCE_ATTRIBUTES", f"service.version={version},deployment.environment.name={environment}"
+    )
+
+    # when
+    result = result_of(configure)
+
+    # then
+    assert isinstance(result, InvalidSettings)
+    assert named in str(result)
+    assert not any(value in str(result) for value in ("Notes_Service", "1" * 65, "production"))

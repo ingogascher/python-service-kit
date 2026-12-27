@@ -37,6 +37,7 @@ from tests.broker_support import (
     depth,
     empty_queues,
     give_back,
+    no_way_to_wait,
     publish,
     take,
     wait_until,
@@ -238,7 +239,8 @@ def event_name(record: logging.LogRecord) -> object:
 def mentions(caplog: pytest.LogCaptureFixture, text: str) -> bool:
     """Ob ein Eintrag den Text nennt, in der Meldung, einer Angabe oder der Ausnahme."""
     return any(
-        text in f"{record.getMessage()} {extra_of(record)} {record.exc_info}" for record in caplog.records
+        text in f"{record.getMessage()} {extra_of(record)} {record.exc_info} {record.exc_text}"
+        for record in caplog.records
     )
 
 
@@ -406,6 +408,29 @@ def test_tc_003_014_given_an_event_given_back_when_it_arrives_then_the_first_att
     assert depth(DEAD_LETTERS) == 0
 
 
+def test_tc_003_014_given_no_way_to_wait_when_work_fails_then_dead_letter_and_no_other_harmed() -> None:
+    # given
+    received: list[str] = []
+
+    def handle(delivery: Delivery) -> None:
+        received.append(delivery.id)
+        if delivery.id == "bad":
+            raise RuntimeError("cannot store")
+
+    publish(BODY, "bad")
+    publish(BODY, "good")
+
+    # when
+    with no_way_to_wait(), receiving(handle):
+        settled = wait_until(lambda: depth(DEAD_LETTERS) == 1 and "good" in received)
+
+    # then
+    assert settled
+    assert received.count("good") == 1
+    assert [message["properties"]["message_id"] for message in take(DEAD_LETTERS)] == ["bad"]
+    assert depth(QUEUE) == 0
+
+
 def changed(**changes: object) -> bytes:
     return json.dumps(json.loads(BODY) | changes).encode()
 
@@ -417,6 +442,7 @@ def changed(**changes: object) -> bytes:
         pytest.param(changed(note={"text": SECRET}), False, id="title missing"),
         pytest.param(changed(note={"title": 4711}), False, id="title is a number"),
         pytest.param(changed(state=SECRET), False, id="unknown state"),
+        pytest.param(changed(counts={SECRET: "x"}), False, id="wrong value under a free name"),
         pytest.param(changed(colour="red"), True, id="additional field"),
     ],
 )
@@ -438,6 +464,23 @@ def test_tc_003_016_given_a_typed_receiver_when_an_event_arrives_then_unreadable
     assert not any(event_name(record) == "messaging.retry_scheduled" for record in caplog.records)
     assert not mentions(caplog, SECRET)
     assert not mentions(caplog, "4711")
+
+
+def test_tc_003_016_given_a_time_out_of_range_when_the_event_arrives_then_at_once_in_dead_letter(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    received: list[Delivery] = []
+
+    # when
+    with receiving(received.append):
+        publish(BODY, timestamp=1767225600000)
+        dead = wait_until(lambda: depth(DEAD_LETTERS) == 1, patience=10)
+
+    # then
+    assert dead
+    assert received == []
+    assert not any(event_name(record) == "messaging.settle_failed" for record in caplog.records)
 
 
 def test_tc_003_018_given_a_receiving_service_when_the_connection_breaks_then_answers_and_receives_again(

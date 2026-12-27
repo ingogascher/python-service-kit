@@ -1,0 +1,7 @@
+components:
+  schemas:
+    Titled: {type: object, required: [title], properties: {title: {type: string}}}
+  responses:
+    Titled:
+      description: Something with a title
+      content: {application/json: {schema: {$ref: '#/components/schemas/Titled'}}}

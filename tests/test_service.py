@@ -4,11 +4,12 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -119,11 +120,50 @@ def silent_server() -> Iterator[str]:
         yield f"postgresql://test:test@127.0.0.1:{server.getsockname()[1]}/test"
 
 
+@contextmanager
+def silent_at_two_addresses() -> Iterator[str]:
+    """Dasselbe unter einem Namen, der zu zwei Adressen führt (IPv4 und IPv6)."""
+    with socket.create_server(("", 0), family=socket.AF_INET6, dualstack_ipv6=True) as server:
+        port = server.getsockname()[1]
+        yield f"postgresql://test:test@127.0.0.1,[::1]:{port},{port}/test"
+
+
+@contextmanager
+def silent_after_connecting() -> Iterator[str]:
+    """Meldet sich als PostgreSQL an und beantwortet dann keine Abfrage; trennt erst nach 8 Sekunden."""
+
+    def greet(server: socket.socket) -> None:
+        with suppress(OSError):
+            while True:
+                connection, _ = server.accept()
+                connection.recv(4096)
+                connection.sendall(b"R\0\0\0\x08\0\0\0\0" + b"Z\0\0\0\x05I")
+                end = threading.Timer(8, connection.close)
+                end.daemon = True
+                end.start()
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        threading.Thread(target=greet, args=(server,), daemon=True).start()
+        yield (
+            f"postgresql://test:test@127.0.0.1:{server.getsockname()[1]}/test"
+            "?sslmode=disable&gssencmode=disable"
+        )
+
+
+SILENT = {
+    "silent": silent_server,
+    "two addresses": silent_at_two_addresses,
+    "silent later": silent_after_connecting,
+}
+
+
 @pytest.mark.parametrize(
     ("database", "status"),
     [
         pytest.param("answers", 200, id="database answers, RabbitMQ unreachable"),
         pytest.param("silent", 503, id="database does not answer"),
+        pytest.param("two addresses", 503, id="database does not answer at two addresses"),
+        pytest.param("silent later", 503, id="database falls silent after connecting"),
         pytest.param("none", 200, id="without database"),
     ],
 )
@@ -131,7 +171,7 @@ def test_tc_003_005_given_a_service_when_asking_for_its_health_then_status_withi
     url: str, database: str, status: int
 ) -> None:
     # given
-    with silent_server() as silent:
+    with SILENT.get(database, silent_server)() as silent:
         if database == "none":
             app = FastAPI()
             app.include_router(health_router())

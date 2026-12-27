@@ -39,13 +39,31 @@ def error_answer() -> None:
     Contracts(REPOSITORY).check_response("notes-service", "GET", "/notes", 503, JSON_API, b'{"errors": []}')
 
 
+def answer_of(path: str, status: int, title: object = "Milk") -> None:
+    Contracts(REPOSITORY).check_response(
+        "ways-service", "GET", path, status, "application/json", json.dumps({"title": title}).encode()
+    )
+
+
 def line(**changes: object) -> None:
     Contracts(REPOSITORY).check_log_line(
         json.dumps({k: v for k, v in (LINE | changes).items() if v is not None})
     )
 
 
-@pytest.mark.parametrize("check", [event, answer, error_answer, line])
+@pytest.mark.parametrize(
+    "check",
+    [
+        event,
+        answer,
+        error_answer,
+        line,
+        pytest.param(lambda: answer_of("/shared", 200), id="answer in a second file"),
+        pytest.param(lambda: answer_of("/shared", 201), id="status as a number"),
+        pytest.param(lambda: answer_of("/ranges", 204), id="status as a range"),
+        pytest.param(lambda: answer_of("/ranges", 404), id="any other status"),
+    ],
+)
 def test_tc_003_019_given_a_contract_when_checking_what_follows_it_then_passed(
     check: Callable[[], None],
 ) -> None:
@@ -69,6 +87,13 @@ def test_tc_003_019_given_a_contract_when_checking_what_follows_it_then_passed(
         pytest.param(lambda: event("note.gone.v1"), "note.gone.v1", id="unknown event"),
         pytest.param(lambda: answer("/note"), "/note", id="unknown way"),
         pytest.param(lambda: answer(status=404), "404", id="unknown status"),
+        pytest.param(
+            lambda: Contracts(REPOSITORY).check_event(EVENT, b"{"), f"{EVENT}: not JSON", id="no JSON"
+        ),
+        pytest.param(lambda: answer_of("/shared", 200, 7), "$.title", id="wrong type in a second file"),
+        pytest.param(lambda: answer_of("/shared", 201, 7), "$.title", id="wrong type, status as a number"),
+        pytest.param(lambda: answer_of("/ranges", 204, 7), "$.title", id="wrong type, status as a range"),
+        pytest.param(lambda: answer_of("/ranges", 404, 7), "$.title", id="wrong type, any other status"),
     ],
 )
 def test_tc_003_019_given_a_contract_when_checking_what_breaks_it_then_the_place_is_named(
@@ -100,6 +125,23 @@ def test_tc_003_020_given_examples_and_counterexamples_when_asking_then_all_with
         ("without-title", False),
     ]
     assert json.loads(samples[0].body)["note"] == {"title": "Milk"}
+
+
+def test_tc_003_020_given_a_contract_of_parts_when_asking_then_an_unknown_field_is_accepted_too() -> None:
+    # given
+    repository = REPOSITORY
+
+    # when
+    samples = Contracts(repository).samples("note.composed.v1")
+
+    # then
+    assert [(sample.reason, sample.accepted) for sample in samples] == [
+        (None, True),
+        ("unknown-field", True),
+        ("unknown-field-in-choice", True),
+        ("without-id", False),
+        ("wrong-choice", False),
+    ]
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,20 @@
+openapi: 3.1.0
+info: {title: ways-service, version: 1.0.0}
+paths:
+  /shared:
+    get:
+      responses:
+        '200': {$ref: 'common.yaml#/components/responses/Titled'}
+        201: {$ref: 'common.yaml#/components/responses/Titled'}
+  /ranges:
+    get:
+      responses:
+        2XX: {$ref: '#/components/responses/Titled'}
+        default:
+          description: Anything else
+          content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Titled'}}}
+components:
+  responses:
+    Titled:
+      description: Something with a title
+      content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Titled'}}}

@@ -44,6 +44,7 @@ class NoteChanged(BaseModel):
     version: AwareDatetime
     state: Literal["active", "withdrawn"]
     note: Note
+    counts: dict[str, int] = {}
 
 
 def create_app(env: Mapping[str, str]) -> FastAPI:

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "note.composed.v1.schema.json",
+  "title": "note.composed.v1",
+  "description": "An event whose schema is built from parts.",
+  "type": "object",
+  "allOf": [
+    {
+      "required": [
+        "note_id"
+      ],
+      "properties": {
+        "note_id": {
+          "type": "string"
+        }
+      }
+    }
+  ],
+  "required": [
+    "source"
+  ],
+  "properties": {
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "app"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "app": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "import"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "import": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "unevaluatedProperties": false
+}

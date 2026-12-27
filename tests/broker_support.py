@@ -17,7 +17,7 @@ import pika
 from pika.adapters.blocking_connection import BlockingChannel
 
 from python_service_kit.messaging.connection import RabbitConfig
-from python_service_kit.messaging.events import RetryPlan
+from python_service_kit.messaging.events import RETRY_EXCHANGE, RetryPlan, wait_queue_name
 
 SENDER = "notes-service"
 RECEIVER = "reader-service"
@@ -107,6 +107,18 @@ def empty_queues() -> None:
     """Leert Warteschlange und Fehler-Warteschlange des Empfängers."""
     for queue in (QUEUE, DEAD_LETTERS):
         _manage("DELETE", f"queues/%2F/{quote(queue)}/contents")
+
+
+@contextmanager
+def no_way_to_wait() -> Iterator[None]:
+    """Die Warte-Warteschlange des zweiten Versuchs bekommt nichts mehr; danach gilt der Aufbau wieder."""
+    queue = wait_queue_name(RECEIVER, EVENT, 2)
+    binding = f"bindings/%2F/e/{quote(RETRY_EXCHANGE)}/q/{quote(queue)}"
+    _manage("DELETE", f"{binding}/{quote(queue)}")
+    try:
+        yield
+    finally:
+        _manage("POST", binding, {"routing_key": queue})
 
 
 def give_back(message: dict[str, Any]) -> None:

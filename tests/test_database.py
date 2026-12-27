@@ -88,6 +88,20 @@ def test_tc_003_007_given_a_broken_migration_when_migrating_then_it_is_named_and
     ]
 
 
+def test_tc_003_006_given_numbers_of_different_length_when_migrating_then_by_number(
+    url: str, tmp_path: Path
+) -> None:
+    # given
+    (tmp_path / "10_tag.sql").write_text("ALTER TABLE note ADD COLUMN tag text")
+    (tmp_path / "2_note.sql").write_text(FIRST)
+
+    # when
+    result = result_of(lambda: migrate(url, tmp_path))
+
+    # then
+    assert result == ["2_note.sql", "10_tag.sql"]
+
+
 OLD, NEW = REFERENCE, REFERENCE + timedelta(milliseconds=500)
 
 

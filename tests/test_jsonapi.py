@@ -1,14 +1,15 @@
 """Antworten, Fehler und Medientyp von JSON:API (003 S-018 bis S-020)."""
 
+import logging
 from collections.abc import Iterator
-from typing import Annotated
+from typing import Annotated, Self
 
 import psycopg
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from python_service_kit import jsonapi
 from python_service_kit.auth import TokenVerifier, User
@@ -27,6 +28,19 @@ AS_JSON_API = {"Content-Type": jsonapi.MEDIA_TYPE}
 class Note(BaseModel):
     title: str
     colour: str | None = None
+
+
+class Span(BaseModel):
+    """Zwei Parameter, die zueinander passen müssen."""
+
+    first: int
+    last: int
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        if self.first > self.last:
+            raise ValueError("first is after last")
+        return self
 
 
 def resource(number: int) -> jsonapi.Resource[Note]:
@@ -62,6 +76,10 @@ def app_with(*offered: Keys) -> FastAPI:
 
     @app.get("/admin")
     def admin(_: Annotated[User, Depends(require_roles("admin"))]) -> JSONResponse:
+        return jsonapi.document([])
+
+    @app.get("/span")
+    def span(_: Annotated[Span, Query()]) -> JSONResponse:
         return jsonapi.document([])
 
     @app.get("/stored")
@@ -110,6 +128,7 @@ def test_tc_003_021_given_notes_when_fetching_then_objects_of_json_api(
         pytest.param("POST", "/notes", NO_TITLE, AS_JSON_API, 400, INVALID, TITLE, id="field missing"),
         pytest.param("GET", "/notes", None, {}, 400, INVALID, {"parameter": "count"}, id="parameter missing"),
         pytest.param("POST", "/notes", "{", AS_JSON_API, 400, INVALID, {"pointer": ""}, id="no JSON"),
+        pytest.param("GET", "/span?first=2&last=1", None, {}, 400, INVALID, None, id="parameters do not fit"),
         pytest.param("GET", "/stored", None, {}, 503, "unavailable", None, id="database unreachable"),
     ],
 )  # fmt: skip
@@ -136,6 +155,22 @@ def test_tc_003_022_given_a_failing_request_when_sending_then_error_of_json_api(
     assert (error["status"], error["code"], error.get("source")) == (str(status), code, source)
     assert error["title"]
     assert "10.0.0.1" not in answer.text
+
+
+def test_tc_003_022_given_an_unreachable_database_when_sending_then_the_reason_is_in_the_log(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    service = client
+
+    # when
+    answer = service.get("/stored")
+
+    # then
+    assert answer.status_code == 503
+    (record,) = [record for record in caplog.records if record.name.startswith("python_service_kit")]
+    assert record.levelno == logging.ERROR
+    assert record.exc_info and isinstance(record.exc_info[1], psycopg.OperationalError)
 
 
 def test_tc_003_022_given_no_known_keys_when_sending_a_token_then_503_of_json_api() -> None:
