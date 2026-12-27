@@ -22,6 +22,7 @@ fastapi = ["fastapi>=0.168.3"]
 logs = ["opentelemetry-api>=1.46.2"]
 messaging = ["opentelemetry-api>=1.46.2", "pika>=1.5.2", "pydantic>=2.13"]
 database = ["psycopg[binary]>=3.3.10", "psycopg-pool>=3.3.1"]
+cache = ["opentelemetry-api>=1.46.2", "redis>=8.2"]
 # Die Prüfung gegen das Vertrags-Repo: nur unter den Werkzeugen der Tests einbinden.
 contracts = ["jsonschema[format-nongpl]>=4.26", "pyyaml>=6.0.5"]
 # Der Generator der Übersicht (python_service_kit.overview): ein Service bindet ihn nur unter seinen Werkzeugen ein.
@@ -38,6 +39,7 @@ dev = [
     "psycopg-pool==3.3.4",
     "pydantic==2.14.4",
     "pika==1.5.2",
+    "redis==8.2.1",
     "jsonschema[format-nongpl]==4.26.0",
     "types-jsonschema==4.26.0.20261220",
     "opentelemetry-distro==0.67b2",
@@ -53,7 +55,7 @@ dev = [
     "mypy==2.5.0",
     "xenon==0.9.3",
     "vulture==2.16",
-    "pylint==4.2.0",
+    "pylint==4.2.1",
     "pip-audit==2.10.1",
 ]
 
@@ -69,6 +71,7 @@ addopts = "-ra"
 markers = [
     "database: braucht das Wegwerf-PostgreSQL des Dev-Containers (make test-integration)",
     "broker: braucht dazu das Wegwerf-RabbitMQ (make test-integration)",
+    "cache: braucht das Wegwerf-Redis (make test-integration)",
 ]
 
 [tool.ruff]

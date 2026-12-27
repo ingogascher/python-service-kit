@@ -22,6 +22,10 @@ TEST_DB_IMAGE := postgres:17.12
 BROKER_IMAGE  := rabbitmq:4.4.1-management
 BROKER        := $(PREFIX)-rabbitmq
 BROKER_MEMORY ?= 512m
+# Das Wegwerf-Redis von test-integration.
+CACHE_IMAGE   := redis:8.12.2-alpine
+CACHE         := $(PREFIX)-redis
+CACHE_MEMORY  ?= 256m
 TEST_REGISTRY := tests/testdata/contracts/schemas/event-registry.yaml
 SETUP_IMAGE   ?= $(PREFIX)-rabbitmq-setup:v0.14.0
 SETUP_SOURCE  := https://github.com/ingogascher/go-service-kit.git\#v0.14.0
@@ -130,15 +134,17 @@ tests: test-namen test-unit test-integration test-contract test-e2e coverage ## 
 test-namen: ## Namen je Clone (tests/clone-namen.sh, auf dem Host, ohne Container)
 	@bash tests/clone-namen.sh
 
-test-unit: dev-ensure ## pytest ohne Datenbank und RabbitMQ (beginnt die Abdeckung)
-	$(DEV_EXEC) pytest -m "not database and not broker" --cov --cov-report= --cov-fail-under=0
+test-unit: dev-ensure ## pytest ohne Datenbank, RabbitMQ und Redis (beginnt die Abdeckung)
+	$(DEV_EXEC) pytest -m "not database and not broker and not cache" --cov --cov-report= --cov-fail-under=0
 
 # RabbitMQ entsteht je Lauf neu, mit Warteschlangen, Benutzern und Rechten wie im Stack und zufälligen Passwörtern; danach
 # geht es wieder weg, auch wenn die Tests scheitern: Es zählt deren Exit-Code. TESTS wählt einzelne (`TESTS='-k 003_014'`).
-test-integration: dev-ensure rabbitmq-setup-image ## pytest gegen Wegwerf-PostgreSQL und -RabbitMQ (ergänzt die Abdeckung)
+test-integration: dev-ensure rabbitmq-setup-image ## pytest gegen Wegwerf-PostgreSQL, -RabbitMQ und -Redis (ergänzt die Abdeckung)
 	@admin=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); service=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); \
-	docker rm -fv $(BROKER) >/dev/null 2>&1; \
-	docker run -d --name $(BROKER) $(LABEL_DEV) --memory=$(BROKER_MEMORY) --network $(TEST_NETWORK) \
+	docker rm -fv $(BROKER) $(CACHE) >/dev/null 2>&1; \
+	docker run -d --name $(CACHE) $(LABEL_DEV) --memory=$(CACHE_MEMORY) --network $(TEST_NETWORK) $(CACHE_IMAGE) \
+		redis-server --save "" --requirepass $$service --user notes-service on ">$$service" "~notes-service:*" +get +set >/dev/null \
+	&& docker run -d --name $(BROKER) $(LABEL_DEV) --memory=$(BROKER_MEMORY) --network $(TEST_NETWORK) \
 		-e RABBITMQ_DEFAULT_USER=admin -e RABBITMQ_DEFAULT_PASS=$$admin $(BROKER_IMAGE) >/dev/null \
 	&& docker run --rm $(LABEL_DEV) --network $(TEST_NETWORK) \
 		-v "$(CURDIR)/$(TEST_REGISTRY):/registry/event-registry.yaml:ro" -e EVENT_REGISTRY=/registry/event-registry.yaml \
@@ -148,9 +154,10 @@ test-integration: dev-ensure rabbitmq-setup-image ## pytest gegen Wegwerf-Postgr
 		-e OTEL_SERVICE_NAME=rabbitmq-setup -e OTEL_TRACES_EXPORTER=none \
 		-e OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=test $(SETUP_IMAGE) \
 	&& docker exec -e TEST_RABBITMQ_URL=amqp://$(BROKER):5672/ -e TEST_RABBITMQ_PASSWORD=$$service \
-		-e TEST_RABBITMQ_MANAGEMENT_URL=http://$(BROKER):15672 -e TEST_RABBITMQ_ADMIN_PASSWORD=$$admin $(DEV_CONTAINER) \
-		pytest -m "database or broker" --cov --cov-append --cov-report= --cov-fail-under=0 $(TESTS); \
-	status=$$?; docker rm -fv $(BROKER) >/dev/null 2>&1; exit $$status
+		-e TEST_RABBITMQ_MANAGEMENT_URL=http://$(BROKER):15672 -e TEST_RABBITMQ_ADMIN_PASSWORD=$$admin \
+		-e TEST_CACHE_URL=redis://$(CACHE):6379 -e TEST_CACHE_PASSWORD=$$service $(DEV_CONTAINER) \
+		pytest -m "database or broker or cache" --cov --cov-append --cov-report= --cov-fail-under=0 $(TESTS); \
+	status=$$?; docker rm -fv $(BROKER) $(CACHE) >/dev/null 2>&1; exit $$status
 
 # Einmal aus dem Tag von go-service-kit gebaut (ohne Cache, räumt auf wie jeder Build), danach wiederverwendet.
 rabbitmq-setup-image: ## Image von rabbitmq-setup (go-service-kit) für die Tests bauen, wenn es fehlt

@@ -15,6 +15,7 @@ PARTS: dict[str, tuple[str, dict[str, str]]] = {
         "python_service_kit.messaging.receiver",
         {"opentelemetry-api": "opentelemetry", "pika": "pika", "pydantic": "pydantic"},
     ),
+    "cache": ("python_service_kit.cache", {"opentelemetry-api": "opentelemetry", "redis": "redis"}),
     "database": ("python_service_kit.seeding", {"psycopg": "psycopg", "psycopg-pool": "psycopg_pool"}),
 }
 BASE = {"pyjwt"}
