@@ -243,7 +243,7 @@ def mentions(caplog: pytest.LogCaptureFixture, text: str) -> bool:
 
 
 def extra_of(record: logging.LogRecord) -> dict[str, object]:
-    """Die eigenen Angaben, ohne Zeitstempel und Nummern von Python, in denen der Text zufällig stehen kann."""
+    """Die eigenen Angaben, ohne die Zahlen von Python: In einem Zeitstempel stünde der Text zufällig."""
     return {name: value for name, value in vars(record).items() if name not in PYTHON_FIELDS}
 
 
