@@ -99,7 +99,7 @@ duplication: dev-ensure ## pylints Prüfung auf doppelten Code
 	$(DEV_EXEC) pylint --disable=all --enable=duplicate-code src tests
 
 architecture:
-	$(call entfaellt,nur zwei Teile — die Übersicht nutzt die Token-Prüfung; dass die allein lädt prüft tests/test_dependencies.py)
+	$(call entfaellt,dass jeder Teil ohne die Pakete der anderen lädt prüfen tests/test_dependencies.py und tests/test_extras.py)
 
 policy:
 	$(call entfaellt,keine eigene Regel)

@@ -53,6 +53,7 @@ BODY = json.dumps(
 ).encode()
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 TRACE = {"traceparent": f"00-{TRACE_ID}-00f067aa0ba902b7-01"}
+PYTHON_FIELDS = set(vars(logging.makeLogRecord({})))
 WAITING = "SELECT name FROM event_outbox ORDER BY position"
 
 
@@ -236,7 +237,14 @@ def event_name(record: logging.LogRecord) -> object:
 
 def mentions(caplog: pytest.LogCaptureFixture, text: str) -> bool:
     """Ob ein Eintrag den Text nennt, in der Meldung, einer Angabe oder der Ausnahme."""
-    return any(text in f"{vars(record)} {record.getMessage()} {record.exc_text}" for record in caplog.records)
+    return any(
+        text in f"{record.getMessage()} {extra_of(record)} {record.exc_info}" for record in caplog.records
+    )
+
+
+def extra_of(record: logging.LogRecord) -> dict[str, object]:
+    """Die eigenen Angaben, ohne Zeitstempel und Nummern von Python, in denen der Text zufällig stehen kann."""
+    return {name: value for name, value in vars(record).items() if name not in PYTHON_FIELDS}
 
 
 def test_tc_003_011_given_more_than_one_batch_when_sending_then_without_a_pause(url: str) -> None:

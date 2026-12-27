@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 — 2026-12-27
+
+Alles, was ein Python-Service außer seinem Fachgebiet braucht; jeder Teil lädt allein, mit einem eigenen Zusatz.
+
+- Einstellungen (`settings`): meldet alle fehlenden und ungültigen Variablen auf einmal, nie einen Wert.
+- `[logs]`: jede Zeile nach dem Log-Vertrag `log-entry.v1`, mit Trace und Span.
+- `[database]`: Migrationen, neuester Stand bei doppelten und verspäteten Events, Testdaten nur in `dev` und `test`.
+- `[messaging]`: Events senden und empfangen im selben Aufbau wie `messaging` aus go-service-kit; Events, die zu einer
+  Änderung gehören, über die Tabelle `event_outbox`.
+- `[fastapi]`: dazu `GET /healthz` (`health`) und Antworten, Fehler und Medientyp von JSON:API (`jsonapi`).
+- `[contracts]`: Tests prüfen Events, Antworten und Logzeilen gegen das Vertrags-Repo.
+- Gate: `make test-integration` nutzt dazu ein Wegwerf-RabbitMQ, aufgebaut mit `rabbitmq-setup` aus go-service-kit v0.14.0.
+
 ## 0.5.0 — 2026-12-26
 
 - Übersicht eines Python-Service (`python_service_kit.overview`, Zusatz `[overview]`): `generate` schreibt sie unter

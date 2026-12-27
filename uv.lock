@@ -1569,7 +1569,7 @@ wheels = [
 
 [[package]]
 name = "python-service-kit"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "pyjwt", extra = ["crypto"] },
@@ -1622,7 +1622,6 @@ dev = [
     { name = "pyyaml" },
     { name = "ruff" },
     { name = "types-jsonschema" },
-    { name = "types-pika-ts" },
     { name = "types-pyyaml" },
     { name = "uvicorn" },
     { name = "vulture" },
@@ -1668,7 +1667,6 @@ dev = [
     { name = "pyyaml", specifier = "==6.0.5" },
     { name = "ruff", specifier = "==0.17.8" },
     { name = "types-jsonschema", specifier = "==4.26.0.20261006" },
-    { name = "types-pika-ts", specifier = "==1.4.0.20261205" },
     { name = "types-pyyaml", specifier = "==6.0.12.20261217" },
     { name = "uvicorn", specifier = "==0.58.0" },
     { name = "vulture", specifier = "==2.16" },
@@ -2009,15 +2007,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/29/d2/1f742605f5a6d39f993134885b8de41c98af606871d3ebddaf3e776bd1eb/types_jsonschema-4.26.0.20261006.tar.gz", hash = "sha256:3eb7db61b6819d40addfdaac7173e749071a7d4a9a4394f0c844598ec84b2500", size = 16843, upload-time = "2026-10-06T08:16:07.318Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8b/a0/4f2e3c0dc3d5cad958006f2e0307065cc8fe4fbf0393ff0b69d55ee9bbe5/types_jsonschema-4.26.0.20261006-py3-none-any.whl", hash = "sha256:29301f4e65e3928540cdf5e23ad716e38bb0c0b416a48dada213edd3d70206ec", size = 16113, upload-time = "2026-10-06T08:16:06.355Z" },
-]
-
-[[package]]
-name = "types-pika-ts"
-version = "1.4.0.20261205"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/19/d7/04270059520e152b166c770d726352fc1586f4cde2740b677a159a555d8b/types_pika_ts-1.4.0.20261205.tar.gz", hash = "sha256:4b7a53336a5d789f59f4c1a891e727b667bfd691ceaa47891e8f28bda65c03d5", size = 28029, upload-time = "2026-12-05T09:54:59.208Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/16/4a/4a6e15b658f43db2cb6ff8ff53bc35b2318f50aa5bd3f15f7cf9e0cb228f/types_pika_ts-1.4.0.20261205-py3-none-any.whl", hash = "sha256:7f24890e0c2cc73092295ec0ec872ee158f5528f9e43d0d729c38ac97fcf5ce2", size = 35756, upload-time = "2026-12-05T09:54:58.235Z" },
 ]
 
 [[package]]

@@ -18,7 +18,7 @@ FIRST = (
     "CREATE TABLE note (id text PRIMARY KEY, version timestamptz, title text, state text DEFAULT 'active')"
 )
 SECOND = "CREATE TABLE tag (id text)"
-DONE = "SELECT name FROM schema_migration ORDER BY applied_at"
+DONE = "SELECT name FROM schema_migrations ORDER BY applied_at"
 NOTES = "SELECT id, version, title FROM note ORDER BY id"
 REFERENCE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 DEV = {"DEPLOYMENT_ENVIRONMENT_NAME": "dev"}

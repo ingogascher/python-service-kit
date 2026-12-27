@@ -2,10 +2,18 @@
 
 Python-Paket `python-service-kit` (Import `python_service_kit`) mit den Bausteinen der Python-Services aus den
 Microservice-Projekten von `my-claude-template` — das Python-Gegenstück zu `go-service-kit` und `php-service-kit`.
-Bausteine: die Token-Prüfung (`python_service_kit.auth`) mit den Schlüsseln des Auth-Service (`python_service_kit.jwks`)
-und ihre FastAPI-Abhängigkeiten (`python_service_kit.fastapi`), dazu der Generator der Übersicht eines Service
-(`python_service_kit.overview`). Geplant: Observability (Log-Vertrag), Messaging (pika)
-und Vertragshelfer. Lizenz: MIT (`LICENSE`).
+Lizenz: MIT (`LICENSE`).
+
+| Baustein | Modul | Zusatz |
+|---|---|---|
+| Token-Prüfung mit den Schlüsseln des Auth-Service | `auth`, `jwks` | keiner |
+| Einstellungen aus der Umgebung | `settings` | keiner |
+| FastAPI: angemeldeter Benutzer und Rollen, Gesundheit, JSON:API | `fastapi`, `health`, `jsonapi` | `[fastapi]` |
+| Logs nach dem Log-Vertrag | `logs` | `[logs]` |
+| PostgreSQL: Verbindungen, Migrationen, Testdaten | `database`, `seeding` | `[database]` |
+| Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
+| Prüfung gegen das Vertrags-Repo in Tests | `contracts` | `[contracts]` |
+| Übersicht eines Service | `overview` | `[overview]` |
 
 Python ≥ 3.14 (das Gate prüft auf 3.15).
 
@@ -15,19 +23,19 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie):
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.5.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.5.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.0",
 ]
 ```
 
-Ein Service ohne FastAPI (etwa ein Crawler) lässt `[fastapi]` weg. Den Zusatz `overview` bindet ein Service nur unter
-seinen Werkzeugen ein (*Übersicht eines Service*).
+Mehrere Zusätze trennt ein Komma: `python-service-kit[fastapi,logs,database,messaging]`. `overview` und `contracts`
+gehören zu den Werkzeugen des Service, nicht in sein Laufzeit-Image.
 
 ## Token-Prüfung
 
@@ -125,8 +133,100 @@ Das Token kommt nur aus dem Header `Authorization: Bearer <token>`, den das Gate
 | 403 | die Rolle des Benutzers ist für den Weg nicht genannt | `{"detail": "role not allowed"}` |
 | 503 | noch kein Schlüssel des Auth-Service bekannt | `{"detail": "token keys unavailable"}` |
 
-Das ist die Fehlerform von FastAPI, nicht die des Gateways (`{"error": …}`). Nennt ein Weg nur Rollen außerhalb des
+Das ist die Fehlerform von FastAPI, nicht die des Gateways (`{"error": …}`); mit `jsonapi.install` antwortet der Service in
+der Form von JSON:API. Nennt ein Weg nur Rollen außerhalb des
 Rollensatzes, antwortet er jedem Angemeldeten mit 403.
+
+## Bausteine eines Service
+
+Ein Service mit allem zusammen: `tests/notes_service.py` (Notizen mit JSON:API, PostgreSQL und Events).
+
+### Einstellungen
+
+```python
+settings = Settings(os.environ)
+url = settings.text("DATABASE_URL")
+timeout = settings.duration("FETCH_TIMEOUT", timedelta(seconds=5))  # 5s, 1h30m, 500ms
+broker = RabbitConfig.from_settings(settings)
+settings.check()  # wirft InvalidSettings mit allen fehlenden und ungültigen Variablen, ohne ihre Werte
+```
+
+### Logs und Traces
+
+```python
+logs.configure()
+uvicorn.run(app, host="0.0.0.0", port=8080, log_config=None)
+```
+
+`configure` stellt den ganzen Prozess um, auch Uvicorn und andere Bibliotheken; ohne `log_config=None` setzt Uvicorn
+seine eigene Ausgabe wieder ein. Name, Version und Umgebung kommen aus `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`
+(`service.version`, `deployment.environment.name`); fehlt etwas davon, startet der Service nicht. Eigene Angaben gehen als
+`extra={"event.name": "note.stored", "count": 3}` mit; was der Vertrag nicht erlaubt, fällt weg und wird in
+`log.dropped_attributes` gezählt.
+
+Traces entstehen durch den Start mit `opentelemetry-instrument`; der Service bindet dafür `opentelemetry-distro`, den
+OTLP-Exporter und die Instrumentierung seiner Bibliotheken ein. Senden und Verarbeiten von Events setzen den Trace fort.
+
+### Datenbank
+
+| Aufruf | Was |
+|---|---|
+| `migrate(url, Path("migrations"))` | jede neue Datei `*.sql` nach Namen, je eine Transaktion; scheitert eine, bleibt von ihr nichts und `MigrationFailed` nennt sie |
+| `open_pool(url)` | Verbindungen; `with pool.connection() as connection:` ist eine Transaktion |
+| `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden; für `health_router(lambda: answers(url))` |
+| `keep_newest(connection, "note", key="id", version="version", row={…})` | speichert, wenn unter dem Schlüssel nichts Neueres steht; so schaden doppelte, verspätete und vertauschte Events nicht |
+
+**Testdaten:** `fill(url, os.environ, reference, write)` ruft `write(seed)` in einer Transaktion auf, nur wenn
+`DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist. `seed.id("name")`, `seed.random` und `seed.ago(…)` liefern bei jedem
+Lauf mit demselben Bezugsdatum dieselben Werte; wer mit `keep_newest` oder `ON CONFLICT` schreibt, verdoppelt nichts.
+
+### Events
+
+Warteschlangen und Rechte legt `rabbitmq-setup` aus go-service-kit an, der Service nie. Senden, in der Transaktion der
+Änderung (die Tabelle `event_outbox` steht im Docstring von `messaging.outbox`):
+
+```python
+with pool.connection() as connection:
+    connection.execute("INSERT INTO note …")
+    outbox.add(connection, new_event("note.changed.v1", payload))
+sender.wake()  # sender = OutboxSender(pool, broker); sender.start() beim Start des Service
+```
+
+Empfangen:
+
+```python
+receiver = Receiver(broker, "note.changed.v1", typed(NoteChanged, store))  # store(delivery, payload)
+receiver.start()
+```
+
+Wirft `store`, kommt das Event nach 30 Sekunden, 1, 2 und 4 Minuten erneut, danach liegt es in der Fehler-Warteschlange;
+ein unlesbares (`Unreadable`, von `typed` bei fehlenden und falschen Feldern) sofort. Unbekannte Felder stören nicht. Kein
+Logeintrag nennt den Inhalt. Fällt RabbitMQ aus, läuft der Service weiter und verbindet sich alle `RABBITMQ_RETRY_INTERVAL`
+(Vorgabe 5 Sekunden) neu; gespeicherte Events gehen danach in ihrer Reihenfolge hinaus.
+
+| Variable | Bedeutung |
+|---|---|
+| `RABBITMQ_URL` | Adresse ohne Zugangsdaten, etwa `amqp://rabbitmq:5672/` |
+| `RABBITMQ_USER` | Name des Service in der Registry der Events |
+| `RABBITMQ_PASSWORD` | sein Passwort |
+
+### JSON:API
+
+`jsonapi.install(app, unavailable=[psycopg.OperationalError, PoolTimeout])` gibt jedem Fehler der App die Form von JSON:API,
+auch 401 und 403 der Token-Prüfung; Ausnahmen aus `unavailable` werden 503, ungültige Eingaben 400 mit ihrer Stelle, ein
+Inhalt mit anderem Medientyp als `application/vnd.api+json` 415. `document(…)` antwortet mit einem `Resource` oder einer Liste,
+`RequestDocument[Note]` liest eine Anfrage. Verknüpfungen, Blättern und der Header `Accept` gehören nicht dazu.
+
+### Prüfung gegen den Vertrag
+
+```python
+contracts = Contracts(Path("schemas"))  # das Vertrags-Repo als Submodul
+contracts.check_event("note.changed.v1", body)
+contracts.check_response("notes-service", "GET", "/notes/1", 200, media_type, body)
+contracts.check_log_line(line)
+for sample in contracts.samples("note.changed.v1"):  # Beispiele und Gegenbeispiele für einen Empfänger
+    ...  # sample.body verarbeiten, wenn sample.accepted, sonst ablehnen
+```
 
 ## Übersicht eines Service
 
@@ -146,7 +246,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.5.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.0",
 ]
 ```
 
@@ -225,7 +325,8 @@ startet daneben ein Wegwerf-PostgreSQL; `make dev-down` entfernt beide), nie mit
 Die Schritte: `lint` (ruff check und format, `uv lock --check`, hadolint), `typecheck` (mypy strict), `complexity`
 (xenon), `dead-code` (vulture), `duplication` (pylint duplicate-code), `deps-audit` (pip-audit über `uv.lock`),
 `secrets` (gitleaks über die Historie), `outdated` (`scripts/outdated.sh`: neuere Versionen ab sieben Tagen Alter),
-`test-unit` (pytest mit Abdeckung), `test-integration` (pytest gegen das Wegwerf-PostgreSQL), `coverage` (Untergrenze
+`test-unit` (pytest mit Abdeckung), `test-integration` (pytest gegen das Wegwerf-PostgreSQL und ein
+Wegwerf-RabbitMQ, das jeder Lauf neu anlegt; einzelne Tests mit `TESTS='-k 003_014'`), `coverage` (Untergrenze
 `fail_under` in `pyproject.toml`). `architecture`, `policy`, `test-contract` und `test-e2e` entfallen vorerst; `make`
 nennt je den Grund.
 

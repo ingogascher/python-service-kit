@@ -1,7 +1,13 @@
 """Einstellungen eines Service aus Umgebungsvariablen: alle Fehler auf einmal, nie mit ihrem Wert."""
 
+import re
 from collections.abc import Mapping
 from datetime import timedelta
+from urllib.parse import urlsplit
+
+_DURATION = re.compile(r"(?:\d+(?:\.\d+)?(?:ms|s|m|h))+")
+_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
+_SECONDS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
 
 
 class InvalidSettings(Exception):
@@ -15,20 +21,45 @@ class Settings:
     """
 
     def __init__(self, env: Mapping[str, str]) -> None:
-        raise NotImplementedError("__init__")
+        self._env = env
+        self._problems: list[str] = []
 
     def text(self, name: str, default: str | None = None) -> str:
         """Der Wert; fehlt er oder ist er leer, die Vorgabe. Ohne Vorgabe ist er nötig."""
-        raise NotImplementedError("text")
+        value = self._env.get(name, "")
+        if value:
+            return value
+        if default is None:
+            self._problems.append(f"{name} (missing)")
+        return default or ""
 
     def duration(self, name: str, default: timedelta | None = None) -> timedelta:
         """Eine positive Dauer wie `5s`, `1h30m` oder `500ms`."""
-        raise NotImplementedError("duration")
+        value = self.text(name, "" if default is not None else None)
+        if not value:
+            return default or timedelta()
+        seconds = sum(float(number) * _SECONDS[unit] for number, unit in _DURATION_PART.findall(value))
+        if not _DURATION.fullmatch(value) or seconds <= 0:
+            self._problems.append(f"{name} (want a positive duration such as 5s)")
+            return timedelta()
+        return timedelta(seconds=seconds)
 
     def address(self, name: str, *schemes: str) -> str:
         """Eine Adresse mit einem dieser Schemata und ohne Zugangsdaten: die stehen in eigenen Variablen."""
-        raise NotImplementedError("address")
+        value = self.text(name)
+        if value and not _is_plain_address(value, schemes):
+            self._problems.append(f"{name} (want {schemes[0]}://host… without user and password)")
+        return value
 
     def check(self) -> None:
         """Wirft `InvalidSettings`, wenn eine gelesene Einstellung fehlt oder ungültig ist."""
-        raise NotImplementedError("check")
+        if self._problems:
+            raise InvalidSettings("missing or invalid settings: " + ", ".join(self._problems))
+
+
+def _is_plain_address(value: str, schemes: tuple[str, ...]) -> bool:
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme in schemes and bool(parts.hostname) and "@" not in parts.netloc

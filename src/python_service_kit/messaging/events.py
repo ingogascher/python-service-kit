@@ -1,11 +1,13 @@
 """Was gesendet und empfangen wird: Event, Zustellung, Namen des Aufbaus und Plan der Versuche."""
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from uuid import UUID
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel
+from opentelemetry import propagate
+from pydantic import BaseModel, ValidationError
 
 EVENTS_EXCHANGE = "events"
 RETRY_EXCHANGE = "events.retry"
@@ -46,7 +48,13 @@ type Handler = Callable[[Delivery], None]
 
 def new_event(name: str, payload: BaseModel | Mapping[str, object]) -> Event:
     """Ein Event mit neuer Kennung, jetzt entstanden, im Trace des laufenden Aufrufs."""
-    raise NotImplementedError("new_event")
+    trace: dict[str, str] = {}
+    propagate.inject(trace)
+    if isinstance(payload, BaseModel):
+        body = payload.model_dump_json(by_alias=True, exclude_none=True)
+    else:
+        body = json.dumps(payload, ensure_ascii=False)
+    return Event(uuid4(), name, datetime.now(UTC), body.encode(), trace)
 
 
 def typed[P: BaseModel](model: type[P], handle: Callable[[Delivery, P], None]) -> Handler:
@@ -54,7 +62,22 @@ def typed[P: BaseModel](model: type[P], handle: Callable[[Delivery, P], None]) -
     unlesbar.
     """
 
-    raise NotImplementedError("typed")
+    def read_and_handle(delivery: Delivery) -> None:
+        try:
+            payload = model.model_validate_json(delivery.body)
+        except ValidationError as error:
+            raise Unreadable(_places(error)) from None
+        handle(delivery, payload)
+
+    return read_and_handle
+
+
+def _places(error: ValidationError) -> str:
+    """Welche Stellen warum nicht passen, ohne ihre Werte."""
+    problems = error.errors(include_url=False, include_context=False, include_input=False)
+    return ", ".join(
+        f"{'.'.join(map(str, problem['loc'])) or 'body'}: {problem['type']}" for problem in problems
+    )
 
 
 @dataclass(frozen=True)
@@ -70,14 +93,14 @@ class RetryPlan:
 
     def delay(self, attempt: int) -> timedelta | None:
         """Die Wartezeit vor diesem Versuch (ab 2); None, wenn es ihn nicht mehr gibt."""
-        raise NotImplementedError("delay")
+        return self.first * 2 ** (attempt - 2) if attempt <= self.attempts else None
 
 
 def queue_name(service: str, event: str) -> str:
     """Die Warteschlange eines Empfängers für ein Event."""
-    raise NotImplementedError("queue_name")
+    return f"{service}.{event}"
 
 
 def wait_queue_name(service: str, event: str, attempt: int) -> str:
     """Wo ein Event vor diesem Versuch wartet."""
-    raise NotImplementedError("wait_queue_name")
+    return f"{queue_name(service, event)}.wait.{attempt}"

@@ -21,6 +21,7 @@ from python_service_kit.messaging.events import RetryPlan
 
 SENDER = "notes-service"
 RECEIVER = "reader-service"
+ADMIN = "admin"
 EVENT = "note.changed.v1"
 QUEUE = "reader-service.note.changed.v1"
 DEAD_LETTERS = f"{QUEUE}.dlq"
@@ -48,10 +49,10 @@ def wait_until(condition: Callable[[], bool], patience: float = PATIENCE_SECONDS
 
 @contextmanager
 def channel_as(user: str) -> Iterator[BlockingChannel]:
-    """Ein Kanal als dieser Service, ohne das Kit."""
-    config = config_of(user)
-    parameters = pika.URLParameters(config.url)
-    parameters.credentials = pika.PlainCredentials(user, config.password)
+    """Ein Kanal als dieser Service oder als Admin, ohne das Kit."""
+    password = os.environ["TEST_RABBITMQ_ADMIN_PASSWORD" if user == ADMIN else "TEST_RABBITMQ_PASSWORD"]
+    parameters = pika.URLParameters(os.environ["TEST_RABBITMQ_URL"])
+    parameters.credentials = pika.PlainCredentials(user, password)
     connection = pika.BlockingConnection(parameters)
     try:
         channel = connection.channel()
@@ -80,7 +81,7 @@ def publish(
 
 def _manage(method: str, path: str, body: object = None) -> Any:
     """Verwaltung von RabbitMQ als Admin: was kein Service darf."""
-    login = base64.b64encode(f"admin:{os.environ['TEST_RABBITMQ_ADMIN_PASSWORD']}".encode()).decode()
+    login = base64.b64encode(f"{ADMIN}:{os.environ['TEST_RABBITMQ_ADMIN_PASSWORD']}".encode()).decode()
     request = urllib.request.Request(  # noqa: S310 — feste Adresse des Wegwerf-RabbitMQ
         f"{os.environ['TEST_RABBITMQ_MANAGEMENT_URL']}/api/{path}",
         method=method,
@@ -127,8 +128,8 @@ def give_back(message: dict[str, Any]) -> None:
 
 def depth(queue: str) -> int:
     """Wie viele Nachrichten die Warteschlange hält, unbestätigte ausgenommen."""
-    with channel_as(RECEIVER) as channel:
-        return int(channel.queue_declare(queue, passive=True).method.message_count)
+    with channel_as(ADMIN) as channel:
+        return int(channel.queue_declare(queue, passive=True).method.message_count or 0)
 
 
 class Proxy:
