@@ -111,6 +111,12 @@ def log_an_exception() -> None:
             id="path too long",
         ),
         pytest.param(
+            lambda: LOG.info("x", extra={"url.path": "/x?" + "x" * 3000}),
+            {"url.path": None, "attributes": {"log.dropped_attributes": 1}},
+            [],
+            id="path too long and forbidden",
+        ),
+        pytest.param(
             lambda: LOG.info("x", extra={"note": {"title": "x" * 20000}}),
             {
                 "attributes": {

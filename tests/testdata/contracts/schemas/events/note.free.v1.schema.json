@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "note.free.v1.schema.json",
+  "title": "note.free.v1",
+  "description": "An event with free names and typed values.",
+  "type": "object",
+  "unevaluatedProperties": {
+    "type": "integer"
+  }
+}

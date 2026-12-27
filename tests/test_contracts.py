@@ -142,6 +142,7 @@ def test_tc_003_020_given_a_contract_of_parts_when_asking_then_an_unknown_field_
         ("without-id", False),
         ("wrong-choice", False),
     ]
+    assert [sample.accepted for sample in Contracts(repository).samples("note.free.v1")] == [True, False]
 
 
 @pytest.mark.parametrize(

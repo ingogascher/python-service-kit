@@ -19,6 +19,8 @@ from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from pydantic import BaseModel
+from pydantic_core import core_schema
 
 from python_service_kit import jsonapi
 from python_service_kit.database import migrate, open_pool
@@ -44,6 +46,7 @@ from tests.broker_support import (
 )
 from tests.database_support import empty_database, rows
 from tests.notes_service import MIGRATIONS, NoteChanged, create_app
+from tests.support import result_of
 
 pytestmark = pytest.mark.broker
 
@@ -207,6 +210,33 @@ def test_tc_003_009_given_an_outage_and_a_restart_when_rabbitmq_is_back_then_all
     assert waiting == 3
     assert arrived
     assert [json.loads(message["payload"])["number"] for message in take(QUEUE)] == [1, 2, 3]
+
+
+def test_tc_003_009_given_nobody_listens_when_connecting_then_the_log_names_the_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    nobody = "amqp://127.0.0.1:1/"
+
+    # when
+    with receiving(lambda _: None, nobody):
+        reported = wait_until(
+            lambda: any(event_name(record) == "messaging.connection_failed" for record in caplog.records)
+        )
+
+    # then
+    assert reported
+    assert all(
+        "refused" in str(reason)
+        for reason in reasons_of(caplog, "messaging.connection_failed", "error.reason")
+    )
+
+
+def reasons_of(caplog: pytest.LogCaptureFixture, name: str, field: str) -> list[object]:
+    """Diese Angabe aus jedem Eintrag des Kits mit diesem Namen."""
+    found = [vars(record).get(field) for record in caplog.records if event_name(record) == name]
+    assert found, f"no entry {name}"
+    return found
 
 
 def test_tc_003_010_given_a_forbidden_event_first_when_sending_then_both_wait_and_the_log_names_it(
@@ -408,7 +438,9 @@ def test_tc_003_014_given_an_event_given_back_when_it_arrives_then_the_first_att
     assert depth(DEAD_LETTERS) == 0
 
 
-def test_tc_003_014_given_no_way_to_wait_when_work_fails_then_dead_letter_and_no_other_harmed() -> None:
+def test_tc_003_014_given_no_way_to_wait_when_work_fails_then_dead_letter_and_no_other_harmed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     # given
     received: list[str] = []
 
@@ -429,6 +461,7 @@ def test_tc_003_014_given_no_way_to_wait_when_work_fails_then_dead_letter_and_no
     assert received.count("good") == 1
     assert [message["properties"]["message_id"] for message in take(DEAD_LETTERS)] == ["bad"]
     assert depth(QUEUE) == 0
+    assert set(reasons_of(caplog, "messaging.retry_failed", "error.type")) == {"RuntimeError"}
 
 
 def changed(**changes: object) -> bytes:
@@ -481,6 +514,31 @@ def test_tc_003_016_given_a_time_out_of_range_when_the_event_arrives_then_at_onc
     assert dead
     assert received == []
     assert not any(event_name(record) == "messaging.settle_failed" for record in caplog.records)
+
+
+class Whole(int):
+    """Eine Zahl mit eigener Prüfung, für die es kein JSON Schema gibt."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, *_: object) -> core_schema.CoreSchema:
+        return core_schema.no_info_plain_validator_function(cls)
+
+
+class Level(BaseModel):
+    level: Whole
+
+
+def test_tc_003_016_given_a_model_without_a_schema_when_an_event_arrives_then_read_like_any_other() -> None:
+    # given
+    levels: list[object] = []
+
+    # when
+    handler = result_of(lambda: typed(Level, lambda _, payload: levels.append(payload.level)))
+
+    # then
+    assert callable(handler)
+    handler(Delivery("m1", EVENT, None, 1, b'{"level": "7"}'))
+    assert levels == [7]
 
 
 def test_tc_003_018_given_a_receiving_service_when_the_connection_breaks_then_answers_and_receives_again(

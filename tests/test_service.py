@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -129,31 +129,41 @@ def silent_at_two_addresses() -> Iterator[str]:
 
 
 @contextmanager
-def silent_after_connecting() -> Iterator[str]:
-    """Meldet sich als PostgreSQL an und beantwortet dann keine Abfrage; trennt erst nach 8 Sekunden."""
+def after_connecting(answer: bytes = b"") -> Iterator[str]:
+    """Meldet sich als PostgreSQL an und beantwortet eine Abfrage nur so; trennt erst nach 8 Sekunden."""
 
-    def greet(server: socket.socket) -> None:
+    def talk(connection: socket.socket) -> None:
+        with connection, suppress(OSError):
+            connection.recv(4096)
+            connection.sendall(b"R\0\0\0\x08\0\0\0\0" + b"Z\0\0\0\x05I")
+            if answer and connection.recv(4096):
+                connection.sendall(b"E" + (len(answer) + 4).to_bytes(4) + answer)
+                return
+            time.sleep(8)
+
+    def accept(server: socket.socket) -> None:
         with suppress(OSError):
             while True:
-                connection, _ = server.accept()
-                connection.recv(4096)
-                connection.sendall(b"R\0\0\0\x08\0\0\0\0" + b"Z\0\0\0\x05I")
-                end = threading.Timer(8, connection.close)
-                end.daemon = True
-                end.start()
+                threading.Thread(target=talk, args=(server.accept()[0],), daemon=True).start()
 
     with socket.create_server(("127.0.0.1", 0)) as server:
-        threading.Thread(target=greet, args=(server,), daemon=True).start()
+        threading.Thread(target=accept, args=(server,), daemon=True).start()
         yield (
             f"postgresql://test:test@127.0.0.1:{server.getsockname()[1]}/test"
             "?sslmode=disable&gssencmode=disable"
         )
 
 
+def shutting_down() -> AbstractContextManager[str]:
+    """Beantwortet jede Abfrage mit einem Fehler, wie PostgreSQL beim Herunterfahren."""
+    return after_connecting(b"SFATAL\0C57P01\0Mshutting down\0\0")
+
+
 SILENT = {
     "silent": silent_server,
     "two addresses": silent_at_two_addresses,
-    "silent later": silent_after_connecting,
+    "silent later": after_connecting,
+    "error": shutting_down,
 }
 
 
@@ -164,6 +174,7 @@ SILENT = {
         pytest.param("silent", 503, id="database does not answer"),
         pytest.param("two addresses", 503, id="database does not answer at two addresses"),
         pytest.param("silent later", 503, id="database falls silent after connecting"),
+        pytest.param("error", 503, id="database answers with an error"),
         pytest.param("none", 200, id="without database"),
     ],
 )
