@@ -64,3 +64,15 @@ def test_tc_003_003_given_wrong_settings_when_checking_then_every_variable_is_na
         name for name in COMPLETE if name.removeprefix("RABBITMQ_") in named
     ]
     assert not any(value and value in str(result) for value in ("hidden-value", "17 apples"))
+
+
+def test_tc_003_003_given_no_address_when_there_is_a_default_then_the_default() -> None:
+    # given
+    settings = Settings({})
+
+    # when
+    address = settings.address("SOURCE_URL", "https", default="https://example.org/api")
+
+    # then
+    settings.check()
+    assert address == "https://example.org/api"

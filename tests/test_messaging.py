@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -565,3 +566,33 @@ def test_tc_003_018_given_a_receiving_service_when_the_connection_breaks_then_an
     assert meanwhile == 200
     assert arrived
     assert received[-1].id == "after"
+
+
+def test_tc_003_018_given_an_event_in_process_when_the_connection_breaks_then_the_line_names_the_event(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    proxy, address = proxied()
+    begun, cut = Flag(), Flag()
+
+    def wait_for_the_break(_: Delivery) -> None:
+        begun.set()
+        cut.wait(10)
+
+    with receiving(wait_for_the_break, address):
+        publish(BODY, "m7")
+        assert begun.wait(10)
+
+        # when
+        proxy.cut()
+        time.sleep(0.5)  # der Empfänger bemerkt den Abbruch, erst dann endet die Verarbeitung
+        cut.set()
+        wait_until(lambda: bool(unsettled(caplog)))
+        proxy.restore()
+
+    # then
+    assert [(line["event"], line["messaging.message.id"]) for line in unsettled(caplog)[:1]] == [(EVENT, "m7")]
+
+
+def unsettled(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    return [extra_of(line) for line in caplog.records if event_name(line) == "messaging.settle_failed"]

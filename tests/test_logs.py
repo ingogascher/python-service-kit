@@ -2,6 +2,9 @@
 
 import json
 import logging
+import os
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,7 +17,7 @@ from opentelemetry.sdk.trace import TracerProvider
 
 from python_service_kit.contracts import Contracts
 from python_service_kit.logs import configure
-from python_service_kit.settings import InvalidSettings
+from python_service_kit.settings import InvalidSettings, Settings
 from tests.support import result_of
 
 REPOSITORY = Path(__file__).parent / "testdata" / "contracts"
@@ -206,3 +209,46 @@ def test_tc_003_003_given_an_origin_the_contract_forbids_when_starting_then_it_i
     assert isinstance(result, InvalidSettings)
     assert named in str(result)
     assert not any(value in str(result) for value in ("Notes_Service", "1" * 65, "production"))
+
+
+def test_tc_003_003_given_wrong_origin_and_a_missing_setting_when_starting_then_both_are_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "Notes_Service")
+    settings = Settings(os.environ)
+    settings.text("NOTES_URL")
+
+    # when
+    result = result_of(lambda: configure(settings=settings))
+
+    # then
+    assert isinstance(result, InvalidSettings)
+    assert all(name in str(result) for name in ("NOTES_URL", "OTEL_SERVICE_NAME"))
+
+
+STARTS_WITHOUT_A_SETTING = """
+import os
+from python_service_kit import logs
+from python_service_kit.settings import Settings
+
+settings = Settings(os.environ)
+settings.text("NOTES_URL")
+logs.configure(settings=settings)
+"""
+
+
+def test_tc_003_001_given_a_missing_setting_when_the_process_ends_then_one_line_after_the_contract() -> None:
+    # given
+    command = [sys.executable, "-c", STARTS_WITHOUT_A_SETTING]
+
+    # when
+    ended = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+
+    # then
+    assert (ended.returncode, ended.stderr) == (1, "")
+    (line,) = ended.stdout.splitlines()
+    Contracts(REPOSITORY).check_log_line(line)
+    entry = json.loads(line)
+    assert entry["severity_text"] == "FATAL"
+    assert "NOTES_URL" in entry["exception.message"]
