@@ -30,7 +30,7 @@ _LEVELS = {
 
 # Bibliotheken, die auf INFO jeden Schritt loggen, erst ab WARNING; Uvicorns Zugriffslog nennt sonst
 # Query-Strings.
-_QUIET = ("pika", "httpx", "httpcore", "uvicorn.access")
+_QUIET = ("pika", "httpx", "httpx2", "httpcore", "httpcore2", "uvicorn.access")
 
 # Was Python an jedem LogRecord setzt; alles andere ist `extra`, vom Service oder von einer Bibliothek.
 # `color_message` ist Uvicorns Meldung mit Farben, eine Wiederholung der Meldung.
@@ -71,6 +71,8 @@ _CONTRACT_FIELDS: Mapping[str, Callable[[object], bool]] = {
     "service.instance.id": _text(128, shortest=1),
     "code.file.path": _text(512),
 }
+# Diese Felder dürfen gekürzt werden; eine gekürzte Kennung wäre eine andere und fällt deshalb weg.
+_CUT_FIELDS = {"http.route": 512, "url.path": 2048, "code.file.path": 512}
 # Diese Felder setzt nur der Formatter; ein `extra` mit so einem Namen fällt weg.
 _OWN_FIELDS = frozenset(
     [
@@ -116,17 +118,17 @@ class LogContractFormatter(logging.Formatter):
     weg und wird gezählt (`log.dropped_attributes`).
     """
 
-    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self._origin = _origin(os.environ if env is None else env)
+        self._origin = _origin(os.environ)
 
     def format(self, record: logging.LogRecord) -> str:
         """Die Zeile; scheitert das Formatieren selbst, eine Zeile ohne `extra`."""
         try:
-            entry = self._entry(record)
+            return _line(self._entry(record))
         except Exception:  # noqa: BLE001 — letzter Schutz: lieber eine knappe Zeile als keine
-            entry = {**_head(record), "message": _message(record)[: _LONGEST["message"]], **self._origin}
-        return json.dumps(entry, ensure_ascii=False)
+            message = _message(record)[: _LONGEST["message"]]
+            return _line({**_head(record), "message": message, **self._origin})
 
     def _entry(self, record: logging.LogRecord) -> Entry:
         entry: Entry = {
@@ -138,16 +140,25 @@ class LogContractFormatter(logging.Formatter):
             **_exception(record),
         }
         truncated = _truncate(entry)
-        known, attributes, dropped = _sort_extra(record)
+        known, attributes, dropped = _sort_extra(record, truncated)
         entry |= known
         attributes = _limit(attributes, truncated, dropped)
         return entry | ({"attributes": attributes} if attributes else {})
 
 
+def _line(entry: Entry) -> str:
+    """Eine Zeile JSON; was sich nicht in UTF-8 ausgeben lässt (einzelne Surrogate), wird zu `?`."""
+    return json.dumps(entry, ensure_ascii=False).encode("utf-8", "replace").decode("utf-8")
+
+
 def _origin(env: Mapping[str, str]) -> Entry:
-    """Name, Version und Umgebung; fehlt etwas, startet der Service nicht."""
+    """Name, Version und Umgebung; fehlt etwas oder verbietet es der Vertrag, startet der
+    Service nicht.
+    """
     settings = Settings(env)
-    name = settings.text("OTEL_SERVICE_NAME")
+    name = settings.matching(
+        "OTEL_SERVICE_NAME", r"[a-z][a-z0-9-]{0,62}", "up to 63 lowercase letters, digits and -"
+    )
     pairs = (
         pair.split("=", 1) for pair in settings.text("OTEL_RESOURCE_ATTRIBUTES").split(",") if "=" in pair
     )
@@ -156,8 +167,14 @@ def _origin(env: Mapping[str, str]) -> Entry:
     inner = Settings({f"OTEL_RESOURCE_ATTRIBUTES {key}": value for key, value in resource.items()})
     origin: Entry = {
         "service.name": name,
-        "service.version": inner.text("OTEL_RESOURCE_ATTRIBUTES service.version"),
-        "deployment.environment.name": inner.text("OTEL_RESOURCE_ATTRIBUTES deployment.environment.name"),
+        "service.version": inner.matching(
+            "OTEL_RESOURCE_ATTRIBUTES service.version", r"(?s).{1,64}", "up to 64 characters"
+        ),
+        "deployment.environment.name": inner.matching(
+            "OTEL_RESOURCE_ATTRIBUTES deployment.environment.name",
+            r"dev|test|staging|prod",
+            "dev, test, staging or prod",
+        ),
     }
     inner.check()
     return origin
@@ -218,19 +235,22 @@ def _truncate(entry: Entry) -> list[str]:
     return truncated
 
 
-def _sort_extra(record: logging.LogRecord) -> tuple[Entry, Entry, int]:
-    """Felder des Vertrags, eigene Attribute und wie viele Angaben den Vertrag verletzen."""
+def _sort_extra(record: logging.LogRecord, truncated: list[str]) -> tuple[Entry, Entry, int]:
+    """Felder des Vertrags, eigene Attribute und wie viele Angaben wegfallen; Gekürztes kommt zu
+    `truncated`.
+    """
     known: Entry = {}
     attributes: Entry = {}
-    dropped = 0
+    # Für einen Aufrufstapel ohne Ausnahme hat der Vertrag kein Feld.
+    dropped = 1 if record.stack_info else 0
     for name, value in vars(record).items():
         if name in _PYTHON_FIELDS:
             continue
         rule = _CONTRACT_FIELDS.get(name)
-        if rule is not None and rule(value):
-            known[name] = value
+        if rule is not None and rule(short := _cut(value, name, _CUT_FIELDS.get(name), truncated)):
+            known[name] = short
         elif rule is None and _is_attribute_name(name):
-            attributes[name] = _attribute(value)
+            attributes[name] = _attribute(name, value, truncated)
         else:
             dropped += 1
     return known, attributes, dropped
@@ -240,13 +260,21 @@ def _is_attribute_name(name: str) -> bool:
     return name not in _OWN_FIELDS and len(name) <= _NAME_MAX and _NAME.fullmatch(name) is not None
 
 
-def _attribute(value: object) -> object:
+def _cut(value: object, field: str, longest: int | None, truncated: list[str]) -> object:
+    """Ein Text höchstens so lang wie erlaubt; ist er länger, steht das Feld danach in `truncated`."""
+    if longest is None or not isinstance(value, str) or len(value) <= longest:
+        return value
+    truncated.append(field)
+    return value[:longest]
+
+
+def _attribute(name: str, value: object, truncated: list[str]) -> object:
     """Text, Zahl, Wahrheitswert oder Liste davon; alles andere als Text."""
     if _is_plain(value):
         return value
     if isinstance(value, list | tuple) and len(value) <= _LONGEST_LIST and all(map(_is_plain, value)):
         return list(value)
-    return str(value)[: _LONGEST["message"]]
+    return _cut(str(value), f"attributes.{name}", _LONGEST["message"], truncated)
 
 
 def _is_plain(value: object) -> bool:

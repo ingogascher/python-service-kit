@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -20,7 +20,7 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 _LOG_CONTRACT = "logs/log-entry.v1.schema.json"
-_UNKNOWN_FIELD = "additionalProperties"
+_UNKNOWN_FIELD = {"additionalProperties", "unevaluatedProperties"}
 
 
 class ContractViolation(AssertionError):
@@ -50,7 +50,7 @@ class Contracts:
 
     def check_event(self, name: str, body: bytes) -> None:
         """Der Inhalt eines gesendeten Events."""
-        self._check(self._event(name).as_uri(), json.loads(body), f"event {name}")
+        self._check(self._event(name).as_uri(), _json(body, f"event {name}"), f"event {name}")
 
     def check_log_line(self, line: str) -> None:
         """Eine Zeile, die der Service auf stdout geschrieben hat."""
@@ -80,7 +80,7 @@ class Contracts:
             {*schema.parent.glob(f"{event}.example.json"), *schema.parent.glob(f"{event}.example-*.json")}
         )
         prefix = f"{event}.counterexample-"
-        counterexamples = sorted(schema.parent.glob(f"{prefix}*.json"))
+        counterexamples = sorted(schema.parent.glob(f"{prefix}*.json"), key=lambda path: path.stem)
         if not examples or not counterexamples:
             raise ContractViolation(
                 f"event {event}: the contract has no {'counter' if examples else ''}examples"
@@ -92,7 +92,7 @@ class Contracts:
 
     def _only_unknown_fields(self, schema: Path, path: Path) -> bool:
         errors = list(self._errors(schema.as_uri(), json.loads(path.read_bytes())))
-        return bool(errors) and all(error.validator == _UNKNOWN_FIELD for error in errors)
+        return bool(errors) and all(map(_is_unknown_field, errors))
 
     def _event(self, name: str) -> Path:
         return self._existing(self._root / "events" / f"{name}.schema.json", f"event {name}")
@@ -112,15 +112,15 @@ class Contracts:
         if template is None or method not in paths[template]:
             raise ContractViolation(f"{what}: the contract does not know the way")
         responses = paths[template][method]["responses"]
-        if status not in responses:
+        known = next((key for key in (status, f"{status[0]}XX", "default") if key in responses), None)
+        if known is None:
             raise ContractViolation(f"{what}: the contract does not know the status")
-        reference = responses[status].get("$ref")
+        reference = responses[known].get("$ref")
         if reference is None:
-            return responses[
-                status
-            ], f"{file.as_uri()}#/paths/{_escape(template)}/{method}/responses/{status}"
+            place = f"#/paths/{_escape(template)}/{method}/responses/{known}"
+            return responses[known], f"{file.as_uri()}{place}"
         resolved = self._registry.resolver(file.as_uri()).lookup(reference)
-        return resolved.contents, f"{file.as_uri()}{reference}"
+        return resolved.contents, urljoin(file.as_uri(), reference)
 
     def _check(self, schema: str, value: object, what: str) -> None:
         for error in self._errors(schema, value):
@@ -131,6 +131,16 @@ class Contracts:
             {"$ref": schema}, registry=self._registry, format_checker=Draft202012Validator.FORMAT_CHECKER
         )
         return validator.iter_errors(value)
+
+
+def _is_unknown_field(error: ValidationError) -> bool:
+    """Ob nur ein unbekanntes Feld stört; bei `anyOf` und `oneOf` genügt das in einer der Möglichkeiten."""
+    if error.validator in _UNKNOWN_FIELD:
+        return True
+    branches: dict[object, list[ValidationError]] = {}
+    for inner in error.context or ():
+        branches.setdefault(inner.schema_path[0], []).append(inner)
+    return any(all(map(_is_unknown_field, branch)) for branch in branches.values())
 
 
 def _load(uri: str) -> Resource[Any]:
@@ -145,8 +155,17 @@ def _load(uri: str) -> Resource[Any]:
 
 def _read(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
-    contents: dict[str, Any] = yaml.safe_load(text) if path.suffix == ".yaml" else json.loads(text)
+    contents: dict[str, Any] = (
+        _text_keys(yaml.safe_load(text)) if path.suffix == ".yaml" else json.loads(text)
+    )
     return contents
+
+
+def _text_keys(value: Any) -> Any:
+    """Dasselbe mit jedem Schlüssel als Text: YAML liest einen Status ohne Anführungszeichen als Zahl."""
+    if isinstance(value, dict):
+        return {str(key): _text_keys(inner) for key, inner in value.items()}
+    return [_text_keys(inner) for inner in value] if isinstance(value, list) else value
 
 
 def _json(text: str | bytes, what: str) -> object:

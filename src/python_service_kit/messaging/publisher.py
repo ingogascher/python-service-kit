@@ -39,6 +39,11 @@ class Publisher:
         if error is not None:
             raise error
 
+    def close(self) -> None:
+        """Gibt den Kanal auf; eine späte Bestätigung trifft so keine andere Nachricht."""
+        if self._channel.is_open:
+            self._channel.close()
+
     def _wait_for_answer(self) -> AMQPError | None:
         until = monotonic() + _ANSWER_SECONDS
         while monotonic() < until:

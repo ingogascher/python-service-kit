@@ -33,6 +33,13 @@ class Settings:
             self._problems.append(f"{name} (missing)")
         return default or ""
 
+    def matching(self, name: str, pattern: str, want: str) -> str:
+        """Ein nötiger Wert, der ganz auf den Ausdruck passt; `want` sagt in der Meldung, was erlaubt ist."""
+        value = self.text(name)
+        if value and not re.fullmatch(pattern, value):
+            self._problems.append(f"{name} (want {want})")
+        return value
+
     def duration(self, name: str, default: timedelta | None = None) -> timedelta:
         """Eine positive Dauer wie `5s`, `1h30m` oder `500ms`."""
         value = self.text(name, "" if default is not None else None)

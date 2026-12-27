@@ -4,6 +4,7 @@
 dazu.
 """
 
+import logging
 from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 from typing import Any
@@ -14,6 +15,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+_LOG = logging.getLogger(__name__)
 
 MEDIA_TYPE = "application/vnd.api+json"
 
@@ -113,6 +116,8 @@ async def _invalid_request(_: Request, error: Exception) -> JsonApiResponse:
 def _source(problem: Mapping[str, Any]) -> dict[str, str]:
     """Die Stelle: im Inhalt als JSON Pointer, sonst der Name von Parameter oder Header."""
     place, *path = problem["loc"]
+    if place != _BODY and not path:  # mehrere Parameter passen nicht zusammen
+        return {}
     if place != _BODY:
         return {"header" if place == "header" else "parameter": str(path[0])}
     if problem["type"] == _INVALID_JSON:
@@ -124,7 +129,8 @@ async def _unexpected(_: Request, __: Exception) -> JsonApiResponse:
     return _answer(500, [_error(500)])
 
 
-async def _unavailable(_: Request, __: Exception) -> JsonApiResponse:
+async def _unavailable(_: Request, error: Exception) -> JsonApiResponse:
+    _LOG.error("a dependency is unavailable", exc_info=error, extra={"event.name": "http.unavailable"})
     return _answer(503, [_error(503)])
 
 

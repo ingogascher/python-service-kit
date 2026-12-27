@@ -13,7 +13,7 @@ from typing import Any
 
 import pika
 from opentelemetry import propagate, trace
-from pika.exceptions import AMQPChannelError
+from pika.exceptions import AMQPChannelError, AMQPError
 from pika.spec import Basic
 
 from python_service_kit.messaging.connection import ConnectionThread, RabbitConfig
@@ -41,9 +41,15 @@ class _Round:
     """Die Kanäle einer Verbindung und ob sie noch taugen."""
 
     def __init__(self, connection: pika.Connection) -> None:
+        self._connection = connection
         self.incoming = connection.channel()
         self.retries = Publisher(connection)
         self.broken = Flag()
+
+    def renew_retries(self) -> None:
+        """Ein frischer Kanal für Wiederholungen, nachdem das Senden gescheitert ist."""
+        self.retries.close()
+        self.retries = Publisher(self._connection)
 
 
 class Receiver(ConnectionThread):
@@ -59,6 +65,12 @@ class Receiver(ConnectionThread):
 
     def _serve(self, connection: pika.Connection) -> None:
         round_ = _Round(connection)
+        try:
+            self._consume(connection, round_)
+        finally:
+            round_.broken.set()
+
+    def _consume(self, connection: pika.Connection, round_: _Round) -> None:
         round_.incoming.basic_qos(prefetch_count=self._config.prefetch)
         round_.incoming.add_on_cancel_callback(lambda _: self._give_up(round_))
         receive = partial(self._receive, round_)
@@ -90,14 +102,14 @@ class Receiver(ConnectionThread):
                 self._give_up(round_)
 
     def _process(self, round_: _Round, tag: int, properties: pika.BasicProperties, body: bytes) -> None:
-        delivery = _delivery(self._queue, self._event, properties, body)
+        delivery, envelope_error = _delivery(self._queue, self._event, properties, body)
         with _TRACER.start_as_current_span(
             f"process {delivery.name}",
             context=propagate.extract(_texts(properties.headers)),
             kind=trace.SpanKind.CONSUMER,
             attributes=self._span_attributes(delivery),
         ) as span:
-            error = self._handle(delivery)
+            error = envelope_error or self._handle(delivery)
             if error is None:
                 round_.incoming.basic_ack(tag)
                 return
@@ -109,13 +121,12 @@ class Receiver(ConnectionThread):
                     logging.ERROR, "event moved to the dead-letter queue", "dead_lettered", delivery, error
                 )
                 return
-            round_.retries.publish(
-                RETRY_EXCHANGE,
-                wait_queue_name(self._config.user, self._event, delivery.attempt + 1),
-                body,
-                _retry_properties(delivery, properties, int(delay.total_seconds() * 1000)),
-                mandatory=True,
-            )
+            if round_.incoming.is_closed:
+                raise AMQPChannelError("receiving ended")  # RabbitMQ stellt es neu zu, nicht auch noch wir
+            retry = _retry_properties(delivery, properties, int(delay.total_seconds() * 1000))
+            if not self._send_retry(round_, delivery, body, retry):
+                round_.incoming.basic_reject(tag, requeue=True)
+                return
             round_.incoming.basic_ack(tag)
             self._report(
                 logging.WARNING,
@@ -124,6 +135,25 @@ class Receiver(ConnectionThread):
                 delivery,
                 error,
             )
+
+    def _send_retry(
+        self, round_: _Round, delivery: Delivery, body: bytes, properties: pika.BasicProperties
+    ) -> bool:
+        """Legt das Event für den nächsten Versuch ab; ob das gelang.
+
+        Sonst geht nur dieses Event zurück, die anderen bleiben unberührt. Nach zu vielen Rückgaben legt
+        RabbitMQ es selbst in die Fehler-Warteschlange.
+        """
+        queue = wait_queue_name(self._config.user, self._event, delivery.attempt + 1)
+        try:
+            round_.retries.publish(RETRY_EXCHANGE, queue, body, properties, mandatory=True)
+        except AMQPError as error:
+            self._report(
+                logging.ERROR, "retry not stored; the event goes back", "retry_failed", delivery, error
+            )
+            round_.renew_retries()
+            return False
+        return True
 
     def _handle(self, delivery: Delivery) -> Exception | None:
         """Ruft den Handler; jeder Fehler ist ein Ergebnis, kein Abbruch des Empfängers."""
@@ -165,20 +195,30 @@ def _place(error: BaseException) -> str:
     return f"{frames[-1].filename}:{frames[-1].lineno}" if frames else "unknown"
 
 
-def _delivery(queue: str, event: str, properties: pika.BasicProperties, body: bytes) -> Delivery:
-    """Die Zustellung; ein Absender ohne das Kit darf den Namen weglassen."""
-    occurred_at = datetime.fromtimestamp(properties.timestamp, UTC) if properties.timestamp else None
+def _delivery(
+    queue: str, event: str, properties: pika.BasicProperties, body: bytes
+) -> tuple[Delivery, Unreadable | None]:
+    """Die Zustellung und ob ihr Umschlag unlesbar ist; ein Absender ohne das Kit darf den Namen weglassen."""
+    occurred_at, error = None, None
+    try:
+        occurred_at = datetime.fromtimestamp(properties.timestamp, UTC) if properties.timestamp else None
+    except ValueError, OverflowError, OSError:
+        error = Unreadable("timestamp of the message: out of range")
     attempt = _attempt(queue, properties.headers or {})
-    return Delivery(
+    delivery = Delivery(
         str(properties.message_id or ""), str(properties.type or event), occurred_at, attempt, body
     )
+    return delivery, error
 
 
 def _attempt(queue: str, headers: Headers) -> int:
     """Der Versuch aus `x-attempt`; 1 für ein neues oder aus der Fehler-Warteschlange zurückgegebenes
     Event.
     """
-    given_back = any(death.get("queue") == queue for death in headers.get("x-death") or ())
+    deaths = headers.get("x-death")
+    given_back = isinstance(deaths, list) and any(
+        isinstance(death, Mapping) and death.get("queue") == queue for death in deaths
+    )
     attempt = headers.get(_ATTEMPT)
     return attempt if isinstance(attempt, int) and attempt > 0 and not given_back else 1
 

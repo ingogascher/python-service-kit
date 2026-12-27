@@ -158,9 +158,11 @@ logs.configure()
 uvicorn.run(app, host="0.0.0.0", port=8080, log_config=None)
 ```
 
-`configure` stellt den ganzen Prozess um, auch Uvicorn und andere Bibliotheken; ohne `log_config=None` setzt Uvicorn
-seine eigene Ausgabe wieder ein. Name, Version und Umgebung kommen aus `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`
-(`service.version`, `deployment.environment.name`); fehlt etwas davon, startet der Service nicht. Eigene Angaben gehen als
+`configure` ersetzt die Ausgabe für alles, was über `logging` läuft, auch Uvicorn und andere Bibliotheken; ohne
+`log_config=None` setzt Uvicorn seine eigene wieder ein. Nicht erfasst sind Bibliotheken mit eigenem Handler und eine
+Ausnahme, die den Prozess beendet: Python schreibt sie auf stderr. Name, Version und Umgebung kommen aus `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`
+(`service.version`, `deployment.environment.name`); fehlt etwas davon oder verbietet es der Vertrag, startet der
+Service nicht. Eigene Angaben gehen als
 `extra={"event.name": "note.stored", "count": 3}` mit; was der Vertrag nicht erlaubt, fällt weg und wird in
 `log.dropped_attributes` gezählt.
 
@@ -171,13 +173,13 @@ OTLP-Exporter und die Instrumentierung seiner Bibliotheken ein. Senden und Verar
 
 | Aufruf | Was |
 |---|---|
-| `migrate(url, Path("migrations"))` | jede neue Datei `*.sql` nach Namen, je eine Transaktion; scheitert eine, bleibt von ihr nichts und `MigrationFailed` nennt sie |
+| `migrate(url, Path("migrations"))` | jede neue Datei `*.sql` nach der Nummer am Anfang ihres Namens, je eine Transaktion; scheitert eine, bleibt von ihr nichts und `MigrationFailed` nennt sie |
 | `open_pool(url)` | Verbindungen; `with pool.connection() as connection:` ist eine Transaktion |
-| `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden; für `health_router(lambda: answers(url))` |
+| `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
 | `keep_newest(connection, "note", key="id", version="version", row={…})` | speichert, wenn unter dem Schlüssel nichts Neueres steht; so schaden doppelte, verspätete und vertauschte Events nicht |
 
 **Testdaten:** `fill(url, os.environ, reference, write)` ruft `write(seed)` in einer Transaktion auf, nur wenn
-`DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist. `seed.id("name")`, `seed.random` und `seed.ago(…)` liefern bei jedem
+`DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist und `OTEL_RESOURCE_ATTRIBUTES` keine andere Umgebung nennt. `seed.id("name")`, `seed.random` und `seed.ago(…)` liefern bei jedem
 Lauf mit demselben Bezugsdatum dieselben Werte; wer mit `keep_newest` oder `ON CONFLICT` schreibt, verdoppelt nichts.
 
 ### Events
@@ -200,8 +202,9 @@ receiver.start()
 ```
 
 Wirft `store`, kommt das Event nach 30 Sekunden, 1, 2 und 4 Minuten erneut, danach liegt es in der Fehler-Warteschlange;
-ein unlesbares (`Unreadable`, von `typed` bei fehlenden und falschen Feldern) sofort. Unbekannte Felder stören nicht. Kein
-Logeintrag nennt den Inhalt. Fällt RabbitMQ aus, läuft der Service weiter und verbindet sich alle `RABBITMQ_RETRY_INTERVAL`
+ein unlesbares (`Unreadable`, von `typed` bei fehlenden und falschen Feldern) sofort. Lässt sich eine Wiederholung nicht
+ablegen, geht nur dieses Event zurück. Unbekannte Felder stören nicht. Kein
+Logeintrag des Kits nennt den Inhalt. Fällt RabbitMQ aus, läuft der Service weiter und verbindet sich alle `RABBITMQ_RETRY_INTERVAL`
 (Vorgabe 5 Sekunden) neu; gespeicherte Events gehen danach in ihrer Reihenfolge hinaus.
 
 | Variable | Bedeutung |
@@ -209,11 +212,12 @@ Logeintrag nennt den Inhalt. Fällt RabbitMQ aus, läuft der Service weiter und 
 | `RABBITMQ_URL` | Adresse ohne Zugangsdaten, etwa `amqp://rabbitmq:5672/` |
 | `RABBITMQ_USER` | Name des Service in der Registry der Events |
 | `RABBITMQ_PASSWORD` | sein Passwort |
+| `RABBITMQ_RETRY_INTERVAL` | Abstand zwischen zwei Versuchen, zu verbinden oder zu senden; Vorgabe `5s` |
 
 ### JSON:API
 
 `jsonapi.install(app, unavailable=[psycopg.OperationalError, PoolTimeout])` gibt jedem Fehler der App die Form von JSON:API,
-auch 401 und 403 der Token-Prüfung; Ausnahmen aus `unavailable` werden 503, ungültige Eingaben 400 mit ihrer Stelle, ein
+auch 401 und 403 der Token-Prüfung; Ausnahmen aus `unavailable` werden 503 und stehen als Fehler im Log, ungültige Eingaben 400 mit ihrer Stelle, ein
 Inhalt mit anderem Medientyp als `application/vnd.api+json` 415. `document(…)` antwortet mit einem `Resource` oder einer Liste,
 `RequestDocument[Note]` liest eine Anfrage. Verknüpfungen, Blättern und der Header `Accept` gehören nicht dazu.
 

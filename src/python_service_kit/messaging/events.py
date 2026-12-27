@@ -62,22 +62,36 @@ def typed[P: BaseModel](model: type[P], handle: Callable[[Delivery, P], None]) -
     unlesbar.
     """
 
+    fields = _field_names(model)
+
     def read_and_handle(delivery: Delivery) -> None:
         try:
             payload = model.model_validate_json(delivery.body)
         except ValidationError as error:
-            raise Unreadable(_places(error)) from None
+            raise Unreadable(_places(error, fields)) from None
         handle(delivery, payload)
 
     return read_and_handle
 
 
-def _places(error: ValidationError) -> str:
-    """Welche Stellen warum nicht passen, ohne ihre Werte."""
+def _field_names(model: type[BaseModel]) -> frozenset[str]:
+    """Die Namen aller Felder, auch der eingebetteten, wie sie im Inhalt stehen."""
+    schema = model.model_json_schema()
+    parts = (schema, *schema.get("$defs", {}).values())
+    return frozenset(name for part in parts for name in part.get("properties", {}))
+
+
+def _places(error: ValidationError, fields: frozenset[str]) -> str:
+    """Welche Stellen warum nicht passen, ohne ihre Werte; ein Name, den nicht das Modell vergibt, ist Inhalt
+    und wird zu `*`.
+    """
     problems = error.errors(include_url=False, include_context=False, include_input=False)
-    return ", ".join(
-        f"{'.'.join(map(str, problem['loc'])) or 'body'}: {problem['type']}" for problem in problems
-    )
+    places = (".".join(_step(step, fields) for step in problem["loc"]) or "body" for problem in problems)
+    return ", ".join(f"{place}: {problem['type']}" for place, problem in zip(places, problems, strict=True))
+
+
+def _step(step: int | str, fields: frozenset[str]) -> str:
+    return str(step) if isinstance(step, int) or step in fields else "*"
 
 
 @dataclass(frozen=True)

@@ -85,7 +85,11 @@ class ConnectionThread(ABC):
             except self.transient as error:
                 _LOG.error(
                     "no working connection; next attempt after the retry interval",
-                    extra={"event.name": "messaging.connection_failed", "error.type": type(error).__name__},
+                    extra={
+                        "event.name": "messaging.connection_failed",
+                        "error.type": type(error).__name__,
+                        "error.reason": str(error),
+                    },
                 )
             except Exception:
                 _LOG.exception("unexpected error; next attempt after the retry interval")

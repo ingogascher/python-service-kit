@@ -1,5 +1,7 @@
 """PostgreSQL eines Service (Zusatz `[database]`): Verbindungen, Gesundheit, Migrationen, neuester Stand."""
 
+import asyncio
+import re
 from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
@@ -42,28 +44,49 @@ def open_pool(url: str, max_size: int = 10) -> Pool:
 
 def answers(url: str) -> bool:
     """Ob die Datenbank innerhalb von `PING_TIMEOUT` antwortet, geprüft mit einer eigenen, frischen
-    Verbindung.
+    Verbindung. Nicht aus einer Coroutine aufrufen.
     """
     try:
-        with psycopg.connect(url, connect_timeout=int(PING_TIMEOUT.total_seconds())) as connection:
-            connection.execute("SELECT 1")
-    except psycopg.Error:
+        # Die Frist gilt für alles zusammen; `connect_timeout` gälte je Adresse und nicht für die Abfrage.
+        asyncio.run(asyncio.wait_for(_ping(url), PING_TIMEOUT.total_seconds()))
+    except psycopg.Error, OSError:  # auch TimeoutError
         return False
     return True
 
 
+async def _ping(url: str) -> None:
+    """Wartet auf die Antwort, ohne `execute`: Abgebrochen wartet das bis zu 5 Sekunden auf die Datenbank."""
+    connection = await psycopg.AsyncConnection.connect(url)
+    answered = asyncio.Event()
+    loop, socket = asyncio.get_running_loop(), connection.fileno()
+    try:
+        connection.pgconn.send_query(b"SELECT 1")
+        loop.add_reader(socket, answered.set)
+        await answered.wait()
+        connection.pgconn.consume_input()  # wirft, wenn die Verbindung stattdessen endete
+    finally:
+        loop.remove_reader(socket)
+        await connection.close()
+
+
 def migrate(url: str, directory: Path) -> list[str]:
-    """Wendet jede neue Datei `*.sql` in der Reihenfolge ihres Namens an und nennt die angewandten."""
+    """Wendet jede neue Datei `*.sql` in der Reihenfolge ihrer Nummer an und nennt die angewandten."""
     applied = []
     with psycopg.connect(url, autocommit=True) as connection:
         connection.execute("SELECT pg_advisory_lock(%s)", (_MIGRATION_LOCK,))
         connection.execute(_BOOKKEEPING)
         done = {name for (name,) in connection.execute("SELECT name FROM schema_migrations")}
-        for path in sorted(directory.glob("*.sql")):
+        for path in sorted(directory.glob("*.sql"), key=_number):
             if path.name not in done:
                 _apply(connection, path)
                 applied.append(path.name)
     return applied
+
+
+def _number(path: Path) -> tuple[float, str]:
+    """Die Nummer am Anfang des Namens, dann der Name; eine Datei ohne Nummer kommt zuletzt."""
+    digits = re.match(r"\d+", path.name)
+    return (int(digits[0]) if digits else float("inf")), path.name
 
 
 def _apply(connection: Connection, path: Path) -> None:
