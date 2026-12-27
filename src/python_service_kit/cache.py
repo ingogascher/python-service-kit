@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from compression import zstd
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from threading import Lock
 
@@ -16,6 +16,8 @@ from redis.retry import Retry
 
 LONGEST_LIFETIME = timedelta(weeks=1)
 FAILURE_LIFETIME = timedelta(seconds=10)
+# Genauer kennt Redis keine Dauer.
+_SHORTEST_LIFETIME = timedelta(milliseconds=1)
 # So lange fragt der Dienst nach einem Ausfall gar nicht erst nach Redis.
 PAUSE = timedelta(seconds=30)
 # Lesen und Ablegen warten je höchstens so lange; eine Anfrage braucht beides.
@@ -49,7 +51,7 @@ class CacheConfig:
 
     url: str
     user: str
-    password: str
+    password: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -60,8 +62,8 @@ class Fresh:
     lifetime: timedelta
 
     def __post_init__(self) -> None:
-        if not timedelta() < self.lifetime <= LONGEST_LIFETIME:
-            raise ValueError(f"lifetime must be positive and at most {LONGEST_LIFETIME}")
+        if not _SHORTEST_LIFETIME <= self.lifetime <= LONGEST_LIFETIME:
+            raise ValueError(f"lifetime must be between {_SHORTEST_LIFETIME} and {LONGEST_LIFETIME}")
 
 
 class Cache:
@@ -70,9 +72,19 @@ class Cache:
     def __init__(self, config: CacheConfig, clock: Callable[[], float] = time.monotonic) -> None:
         self._entries = _Entries(config, clock)
         self._user = config.user
+        self._lock = Lock()
+        self._areas: dict[tuple[str, int], Area] = {}
 
     def area(self, name: str, version: int) -> Area:
-        """Einträge einer Art; eine höhere Version lässt die bisherigen nicht mehr gelten."""
+        """Einträge einer Art, je Name und Version immer dieselben; eine höhere Version lässt die bisherigen
+        nicht mehr gelten.
+        """
+        with self._lock:
+            if (name, version) not in self._areas:
+                self._areas[name, version] = self._new_area(name, version)
+            return self._areas[name, version]
+
+    def _new_area(self, name: str, version: int) -> Area:
         # Ab 0 zählen: Entstünde der Zähler erst mit der ersten Frage, fehlte sie jeder Auswertung.
         for result in ("hit", "miss"):
             _count(name, result, 0)
@@ -115,12 +127,12 @@ class Area:
         if entry is not None:
             kind, content = entry
             if kind == _FAILURE:
-                raise SourceFailed(content.decode())
+                raise SourceFailed(content.decode(errors="surrogatepass"))
             return content
         try:
             fresh = load()
         except SourceFailed as failure:
-            self._entries.write(self._prefix + key, _FAILURE, failure.reason.encode(), FAILURE_LIFETIME)
+            self._entries.write(self._prefix + key, _FAILURE, _encode(failure.reason), FAILURE_LIFETIME)
             raise
         self._entries.write(self._prefix + key, _CONTENT, fresh.content, fresh.lifetime)
         return fresh.content
@@ -143,35 +155,52 @@ class _Entries:
         self._threads = ThreadPoolExecutor(max_workers=32, thread_name_prefix="cache")
         self._clock = clock
         self._pause_until: float | None = None
+        self._pause_lock = Lock()
 
     def read(self, name: str, area: str) -> tuple[bytes, bytes] | None:
         """Art und Inhalt des Eintrags; keiner, wenn er fehlt, nicht lesbar ist oder Redis nicht antwortet."""
-        answered, packed = self._in_time(lambda: self._redis.get(name))
+        answered, packed = self._in_time(lambda: self._redis.get(_encode(name)))
         entry = _unpack(packed) if isinstance(packed, bytes) else None
         if answered:
             _count(area, "miss" if entry is None else "hit")
         return entry
 
     def write(self, name: str, kind: bytes, content: bytes, lifetime: timedelta) -> None:
-        """Legt den Eintrag ab, wenn Redis antwortet."""
+        """Legt den Eintrag ab, wenn Redis antwortet; ein Fehler ersetzt nie einen vorhandenen Eintrag."""
         packed = zstd.compress(kind + content, options=_COMPRESSION)
-        self._in_time(lambda: self._redis.set(name, packed, px=lifetime))
+        self._in_time(lambda: self._redis.set(_encode(name), packed, px=lifetime, nx=kind == _FAILURE))
 
     def _in_time(self, command: Callable[[], object]) -> tuple[bool, object]:
         """Ob Redis rechtzeitig geantwortet hat, und seine Antwort."""
-        if self._pause_until is not None and self._clock() < self._pause_until:
+        pause_until = self._pause_until
+        if pause_until is not None and self._clock() < pause_until:
             return False, None
+        running = self._threads.submit(command)
         try:
-            answer = self._threads.submit(command).result(_PATIENCE.total_seconds())
-        except (redis.RedisError, OSError, TimeoutError) as failure:
-            if self._pause_until is None:
-                _log.warning("cache does not answer, asking the sources directly: %s", type(failure).__name__)
-            self._pause_until = self._clock() + PAUSE.total_seconds()
+            answer = running.result(_PATIENCE.total_seconds())
+        except redis.ResponseError as failure:  # Redis ist da und lehnt nur diesen Befehl ab
+            _log.warning("cache refuses a command: %s", failure)
             return False, None
-        if self._pause_until is not None:
-            self._pause_until = None
+        except (redis.RedisError, OSError, TimeoutError) as failure:
+            if running.cancel():  # kam gar nicht an die Reihe: viele fragen zugleich, Redis ist nicht schuld
+                return False, None
+            if self._pause(self._clock() + PAUSE.total_seconds()) is None:
+                _log.warning("cache does not answer, asking the sources directly: %s", type(failure).__name__)
+            return False, None
+        if self._pause(None) is not None:
             _log.info("cache answers again")
         return True, answer
+
+    def _pause(self, until: float | None) -> float | None:
+        """Setzt das Ende der Pause und nennt das bisherige: Nur wer etwas ändert, schreibt ins Log."""
+        with self._pause_lock:
+            before, self._pause_until = self._pause_until, until
+        return before
+
+
+def _encode(text: str) -> bytes:
+    """Auch halbe Zeichen, wie sie in fremden Texten vorkommen."""
+    return text.encode(errors="surrogatepass")
 
 
 def _unpack(packed: bytes) -> tuple[bytes, bytes] | None:

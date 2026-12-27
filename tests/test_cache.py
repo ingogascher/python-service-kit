@@ -8,11 +8,15 @@ from datetime import timedelta
 from threading import Event
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from python_service_kit.cache import Area, Cache, SourceFailed
+from python_service_kit.health import health_router
 from tests.broker_support import Proxy, wait_until
 from tests.cache_support import (
     HOUR,
+    USER,
     Clock,
     Source,
     config,
@@ -141,13 +145,13 @@ def test_tc_009_002_longest_lifetime(lifetime: timedelta, stored: bool) -> None:
 )
 def test_tc_009_003_ten_at_once(different: bool, fails: bool, redis_there: bool, requests: int) -> None:
     # given
-    area, source, all_asked = notes(None if redis_there else "127.0.0.1:1"), Source(), Event()
+    cache, source, all_asked = Cache(config(None if redis_there else "127.0.0.1:1")), Source(), Event()
     source.failure = SourceFailed("down") if fails else None
     source.before_answer = lambda: all_asked.wait(10)
 
     def ask(number: int) -> bytes | str:
         try:
-            return area.fetch(str(number if different else 0), source.load)
+            return cache.area("note", VERSION).fetch(str(number if different else 0), source.load)
         except SourceFailed as failure:
             return failure.reason
 
@@ -199,6 +203,44 @@ def test_tc_009_004_remembered_failure(
     assert lives is None or 5 < lives <= 10
 
 
+def test_tc_009_004_failure_never_replaces_content() -> None:
+    # given
+    area, source = notes(), Source()
+    source.failure = SourceFailed("down")
+    source.before_answer = store  # ein anderer Prozess war schneller
+
+    # when
+    with pytest.raises(SourceFailed):
+        area.fetch("Größe/1", source.load)
+
+    # then
+    assert area.fetch("Größe/1", source.load) == b"stored"
+
+
+def test_tc_009_005_refused_command_is_no_outage() -> None:
+    # given
+    store()
+    area = notes()
+    redis_itself().acl_setuser(USER, enabled=True, commands=["-set"])
+
+    # when
+    try:
+        refused = area.fetch("\ud83d", Source().load)
+    finally:
+        redis_itself().acl_setuser(USER, enabled=True, commands=["+set"])
+
+    # then
+    assert refused == b"new"
+    assert area.fetch("Größe/1", Source().load) == b"stored"
+
+
+def is_healthy() -> bool:
+    """Was `/healthz` eines Service sagt, der den Cache nutzt."""
+    service = FastAPI()
+    service.include_router(health_router())
+    return TestClient(service).get("/healthz").status_code == 200
+
+
 def stopped(redis: Proxy) -> None:
     """Redis ist weg."""
     redis.cut()
@@ -229,6 +271,7 @@ def test_tc_009_005_without_redis(fails: Callable[[Proxy], None], from_the_start
     # then
     assert answer == b"new"
     assert took <= 0.5
+    assert is_healthy()
 
 
 def test_tc_009_005_redis_is_back() -> None:

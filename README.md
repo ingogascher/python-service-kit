@@ -207,7 +207,7 @@ def load() -> Fresh:
 content = pages.fetch(address, load)
 ```
 
-- **Lebensdauer:** höchstens eine Woche; Lesen verlängert sie nicht. Eine andere Dauer ist ein `ValueError`.
+- **Lebensdauer:** zwischen 1 ms und einer Woche; Lesen verlängert sie nicht. Eine andere Dauer ist ein `ValueError`.
 - **Zugleich gefragt:** Innerhalb eines Prozesses holt nur einer, die anderen bekommen dieselbe Antwort oder denselben Fehler.
 - **Fehler:** `SourceFailed` gilt 10 Sekunden. Hat der Service die Quelle gar nicht gefragt, etwa wegen einer eigenen Grenze, wirft `load`
   eine andere Ausnahme; sie wird nicht gemerkt.
