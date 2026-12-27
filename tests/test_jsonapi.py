@@ -6,7 +6,7 @@ from typing import Annotated, Self
 
 import psycopg
 import pytest
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, model_validator
@@ -77,6 +77,10 @@ def app_with(*offered: Keys) -> FastAPI:
     @app.get("/admin")
     def admin(_: Annotated[User, Depends(require_roles("admin"))]) -> JSONResponse:
         return jsonapi.document([])
+
+    @app.get("/unchanged")
+    def unchanged() -> JSONResponse:
+        raise HTTPException(304, headers={"ETag": "n1"})
 
     @app.get("/span")
     def span(_: Annotated[Span, Query()]) -> JSONResponse:
@@ -171,6 +175,17 @@ def test_tc_003_022_given_an_unreachable_database_when_sending_then_the_reason_i
     (record,) = [record for record in caplog.records if record.name.startswith("python_service_kit")]
     assert record.levelno == logging.ERROR
     assert record.exc_info and isinstance(record.exc_info[1], psycopg.OperationalError)
+
+
+def test_tc_003_022_given_a_status_without_content_when_sending_then_no_content(client: TestClient) -> None:
+    # given
+    service = client
+
+    # when
+    answer = service.get("/unchanged")
+
+    # then
+    assert (answer.status_code, answer.content, answer.headers["etag"]) == (304, b"", "n1")
 
 
 def test_tc_003_022_given_no_known_keys_when_sending_a_token_then_503_of_json_api() -> None:

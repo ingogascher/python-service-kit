@@ -13,6 +13,11 @@ paths:
         default:
           description: Anything else
           content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Titled'}}}
+  /other:
+    get:
+      responses:
+        '200': {description: A text, content: {text/plain: {schema: {type: string}}}}
+        '201': {description: Anything, content: {application/json: {}}}
 components:
   responses:
     Titled:

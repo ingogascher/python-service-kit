@@ -475,6 +475,8 @@ def changed(**changes: object) -> bytes:
         pytest.param(changed(note={"text": SECRET}), False, id="title missing"),
         pytest.param(changed(note={"title": 4711}), False, id="title is a number"),
         pytest.param(changed(state=SECRET), False, id="unknown state"),
+        pytest.param(changed(counts={"milk": "5"}), False, id="number as text"),
+        pytest.param(changed(version=1767225600), False, id="time as a number"),
         pytest.param(changed(counts={SECRET: "x"}), False, id="wrong value under a free name"),
         pytest.param(changed(colour="red"), True, id="additional field"),
     ],

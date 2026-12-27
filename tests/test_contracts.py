@@ -45,6 +45,10 @@ def answer_of(path: str, status: int, title: object = "Milk") -> None:
     )
 
 
+def other_answer(status: int, media_type: str, body: bytes) -> None:
+    Contracts(REPOSITORY).check_response("ways-service", "GET", "/other", status, media_type, body)
+
+
 def line(**changes: object) -> None:
     Contracts(REPOSITORY).check_log_line(
         json.dumps({k: v for k, v in (LINE | changes).items() if v is not None})
@@ -62,6 +66,8 @@ def line(**changes: object) -> None:
         pytest.param(lambda: answer_of("/shared", 201), id="status as a number"),
         pytest.param(lambda: answer_of("/ranges", 204), id="status as a range"),
         pytest.param(lambda: answer_of("/ranges", 404), id="any other status"),
+        pytest.param(lambda: other_answer(200, "text/plain; charset=utf-8", b"hello"), id="text"),
+        pytest.param(lambda: other_answer(201, "application/json", b"{}"), id="without a schema"),
     ],
 )
 def test_tc_003_019_given_a_contract_when_checking_what_follows_it_then_passed(

@@ -44,6 +44,8 @@ def test_tc_003_003_given_every_setting_when_reading_then_values() -> None:
         pytest.param(
             {"RABBITMQ_URL": "amqp://me:hidden-value@rabbitmq/"}, ["URL"], id="credentials in the address"
         ),
+        pytest.param({"RABBITMQ_URL": "amqp://rabbitmq:abc/"}, ["URL"], id="port is no number"),
+        pytest.param({"RABBITMQ_URL": "amqp://rabbitmq:5672/?foo=1"}, ["URL"], id="address with a query"),
     ],
 )
 def test_tc_003_003_given_wrong_settings_when_checking_then_every_variable_is_named_without_its_value(

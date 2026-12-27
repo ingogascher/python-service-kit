@@ -8,6 +8,7 @@ import psycopg
 import pytest
 
 from python_service_kit.database import MigrationFailed, keep_newest, migrate
+from python_service_kit.overview.datamodel import find_migrations
 from python_service_kit.seeding import Seed, SeedingRefused, fill
 from tests.database_support import empty_database, execute, rows
 from tests.support import raised, result_of
@@ -70,11 +71,18 @@ def test_tc_003_006_given_a_database_when_migrating_then_each_once_in_order(
     assert rows(url, "SELECT id FROM tag") == []
 
 
+@pytest.mark.parametrize(
+    "broken",
+    [
+        pytest.param(f"{SECOND}; SELECT 1 / 0", id="a statement fails"),
+        pytest.param(f"BEGIN;\n{SECOND};\nCOMMIT;\nSELECT 1 / 0", id="ends the transaction itself"),
+    ],
+)
 def test_tc_003_007_given_a_broken_migration_when_migrating_then_it_is_named_and_nothing_of_it_stays(
-    url: str, tmp_path: Path
+    url: str, tmp_path: Path, broken: str
 ) -> None:
     # given
-    write_migrations(tmp_path, FIRST, f"{SECOND}; SELECT 1 / 0", "CREATE TABLE third ()")
+    write_migrations(tmp_path, FIRST, broken, "CREATE TABLE third ()")
 
     # when
     error = raised(lambda: migrate(url, tmp_path))
@@ -100,6 +108,22 @@ def test_tc_003_006_given_numbers_of_different_length_when_migrating_then_by_num
 
     # then
     assert result == ["2_note.sql", "10_tag.sql"]
+
+
+def test_tc_003_006_given_numbers_of_different_length_when_finding_them_for_the_overview_then_by_number(
+    tmp_path: Path,
+) -> None:
+    # given
+    directory = tmp_path / "migrations"
+    directory.mkdir()
+    for name in ("10_tag.sql", "2_note.sql"):
+        (directory / name).write_text(FIRST)
+
+    # when
+    found = find_migrations(tmp_path)
+
+    # then
+    assert [file.name for file in found.files] == ["2_note.sql", "10_tag.sql"]
 
 
 OLD, NEW = REFERENCE, REFERENCE + timedelta(milliseconds=500)
@@ -134,6 +158,23 @@ def test_tc_003_017_given_a_stored_state_when_one_arrives_then_the_newest_stays(
     # then
     assert saved == (kept == "received")
     assert rows(notes, "SELECT title FROM note") == [(kept,)]
+
+
+def test_tc_003_017_given_a_stored_state_without_a_version_when_one_arrives_then_the_received_stays(
+    notes: str,
+) -> None:
+    # given
+    execute(notes, "INSERT INTO note (id, title) VALUES ('n1', 'stored')")
+
+    # when
+    with psycopg.connect(notes) as connection:
+        saved = keep_newest(
+            connection, "note", "id", "version", {"id": "n1", "version": NEW, "title": "received"}
+        )
+
+    # then
+    assert saved
+    assert rows(notes, "SELECT title FROM note") == [("received",)]
 
 
 def write_notes(seed: Seed) -> None:
