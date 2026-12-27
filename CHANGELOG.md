@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — 2026-12-28
+
+- `[cache]`: merkt sich Antworten fremder Quellen in Redis, höchstens eine Woche. Fragen mehrere zugleich dasselbe, geht nur eine Anfrage
+  hinaus; ein Fehler der Quelle gilt 10 Sekunden. Ohne Redis fragt der Service direkt die Quelle.
+- Gate: `make test-integration` nutzt dazu ein Wegwerf-Redis.
+
 ## 0.6.2 — 2026-12-27
 
 - `open_pool` verbindet auch nach einem langen Ausfall der Datenbank wenige Sekunden nach ihrer Rückkehr. Bisher wuchs die Pause

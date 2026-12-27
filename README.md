@@ -11,6 +11,7 @@ Lizenz: MIT (`LICENSE`).
 | FastAPI: angemeldeter Benutzer und Rollen, Gesundheit, JSON:API | `fastapi`, `health`, `jsonapi` | `[fastapi]` |
 | Logs nach dem Log-Vertrag | `logs` | `[logs]` |
 | PostgreSQL: Verbindungen, Migrationen, Testdaten | `database`, `seeding` | `[database]` |
+| Antworten fremder Quellen merken, in Redis | `cache` | `[cache]` |
 | Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
 | Prüfung gegen das Vertrags-Repo in Tests | `contracts` | `[contracts]` |
 | Übersicht eines Service | `overview` | `[overview]` |
@@ -23,14 +24,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie):
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.2"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.7.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.2",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.7.0",
 ]
 ```
 
@@ -186,6 +187,38 @@ OTLP-Exporter und die Instrumentierung seiner Bibliotheken ein. Senden und Verar
 `DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist und `OTEL_RESOURCE_ATTRIBUTES` keine andere Umgebung nennt. `seed.id("name")`, `seed.random` und `seed.ago(…)` liefern bei jedem
 Lauf mit demselben Bezugsdatum dieselben Werte; wer mit `keep_newest` oder `ON CONFLICT` schreibt, verdoppelt nichts.
 
+### Cache
+
+Mit dem Zusatz `python-service-kit[cache]` merkt sich ein Service, was er bei einer fremden Quelle geholt hat, in Redis:
+
+```python
+from python_service_kit.cache import Cache, CacheConfig, Fresh, SourceFailed
+
+pages = Cache(CacheConfig("redis://shop-cache:6379", "shop-service", password)).area("page", version=1)
+
+
+def load() -> Fresh:
+    answer = client.get(address)
+    if answer.status_code == 404:
+        raise SourceFailed("not-found")
+    return Fresh(answer.content, lifetime=timedelta(days=7))
+
+
+content = pages.fetch(address, load)
+```
+
+- **Lebensdauer:** höchstens eine Woche; Lesen verlängert sie nicht. Eine andere Dauer ist ein `ValueError`.
+- **Zugleich gefragt:** Innerhalb eines Prozesses holt nur einer, die anderen bekommen dieselbe Antwort oder denselben Fehler.
+- **Fehler:** `SourceFailed` gilt 10 Sekunden. Hat der Service die Quelle gar nicht gefragt, etwa wegen einer eigenen Grenze, wirft `load`
+  eine andere Ausnahme; sie wird nicht gemerkt.
+- **Version:** Bereitet der Service Antworten anders auf, erhöht er `version`; ältere Einträge zählen dann nicht mehr und laufen von selbst ab.
+- **Ausfall:** Antwortet Redis nicht, kostet das eine Anfrage höchstens eine halbe Sekunde; dann bleibt Redis 30 Sekunden lang außen vor.
+  In die Prüfung unter `/healthz` gehört der Cache deshalb nicht.
+- **Zugang:** Jeder Eintrag beginnt mit dem Namen des Benutzers. In Redis genügen `~<benutzer>:* +get +set`.
+- **Messwert:** `cache.lookups` zählt je `cache.area` und `cache.result` (`hit`, `miss`), nur wenn Redis geantwortet hat.
+
+In den Cache gehört nichts, was es nur dort gibt, und nichts Personenbezogenes.
+
 ### Events
 
 Warteschlangen und Rechte legt `rabbitmq-setup` aus go-service-kit an, der Service nie. Senden, in der Transaktion der
@@ -255,7 +288,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.6.2",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.7.0",
 ]
 ```
 
