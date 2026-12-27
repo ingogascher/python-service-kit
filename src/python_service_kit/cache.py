@@ -31,6 +31,10 @@ _lookups = metrics.get_meter(__name__).create_counter(
 )
 
 
+def _count(area: str, result: str, lookups: int = 1) -> None:
+    _lookups.add(lookups, {"cache.area": area, "cache.result": result})
+
+
 class SourceFailed(Exception):
     """Die Quelle wurde gefragt und hat nicht geliefert; `reason` sagt es dem Dienst, etwa `not-found`."""
 
@@ -69,6 +73,9 @@ class Cache:
 
     def area(self, name: str, version: int) -> Area:
         """Einträge einer Art; eine höhere Version lässt die bisherigen nicht mehr gelten."""
+        # Ab 0 zählen: Entstünde der Zähler erst mit der ersten Frage, fehlte sie jeder Auswertung.
+        for result in ("hit", "miss"):
+            _count(name, result, 0)
         return Area(self._entries, name, f"{self._user}:{name}:{version}:")
 
 
@@ -142,7 +149,7 @@ class _Entries:
         answered, packed = self._in_time(lambda: self._redis.get(name))
         entry = _unpack(packed) if isinstance(packed, bytes) else None
         if answered:
-            _lookups.add(1, {"cache.area": area, "cache.result": "miss" if entry is None else "hit"})
+            _count(area, "miss" if entry is None else "hit")
         return entry
 
     def write(self, name: str, kind: bytes, content: bytes, lifetime: timedelta) -> None:
