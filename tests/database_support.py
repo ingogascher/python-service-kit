@@ -3,12 +3,45 @@
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import psycopg
+import pytest
 from psycopg import sql
+from sqlalchemy import NullPool, create_engine, inspect, select
+
+from tests.notes_store import NoteRow
+
+# Jeder Test mit Datenbank läuft auf beiden (049 S-002).
+DATABASES = [pytest.param("sqlite"), pytest.param("postgres", marks=pytest.mark.postgres)]
+
+
+@contextmanager
+def empty(database: str) -> Iterator[str]:
+    """Die Adresse einer neuen, leeren Datenbank dieser Art."""
+    if database == "postgres":
+        with empty_database() as address:
+            yield address
+    else:
+        with TemporaryDirectory() as directory:
+            yield f"sqlite:///{Path(directory) / 'test.db'}"
+
+
+def ids_and_titles(url: str) -> list[tuple[str, str | None]]:
+    """Was von den Notizen gespeichert ist, nach Kennung geordnet und ohne das Kit gelesen."""
+    with create_engine(url, poolclass=NullPool).connect() as connection:
+        found = connection.execute(select(NoteRow.id, NoteRow.title).order_by(NoteRow.id))
+        return [(note_id, title) for note_id, title in found]
+
+
+def tables(url: str) -> set[str]:
+    """Die Tabellen der Datenbank ohne die Buchhaltung der Migrationen."""
+    engine = create_engine(url, poolclass=NullPool)
+    return set(inspect(engine).get_table_names()) - {"alembic_version", "schema_migrations"}
 
 
 @contextmanager

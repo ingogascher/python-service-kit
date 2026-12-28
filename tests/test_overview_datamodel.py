@@ -1,16 +1,14 @@
-"""Datenmodell der Übersicht aus den Migrationen, gegen das Wegwerf-PostgreSQL (054 S-008, S-020)."""
+"""Datenmodell der Übersicht aus den Migrationen des ORM (049 S-005, 054 S-008)."""
 
 from pathlib import Path
-
-import pytest
 
 from python_service_kit.overview.__main__ import main
 from tests.overview_support import DATA_MODEL, charts, files, page, service
 from tests.support import result_of
 
 
-@pytest.mark.database
-def test_tc_054_008_given_two_migrations_when_generating_twice_then_the_model_is_complete_and_stable(
+# 049 TC-004 (ersetzt 054 TC-008)
+def test_tc_049_004_given_two_migrations_when_generating_twice_then_the_model_is_complete_and_stable(
     tmp_path: Path,
 ) -> None:
     # given
@@ -33,11 +31,11 @@ def test_tc_054_008_given_two_migrations_when_generating_twice_then_the_model_is
     lines = [line.strip() for line in diagram.splitlines()]
     customers = lines[lines.index("customers {") + 1 :]
     orders = lines[lines.index("orders {") + 1 :]
-    assert customers[: customers.index("}")] == ["uuid id PK", "text mail UK"]
+    assert customers[: customers.index("}")] == ["Uuid id PK", "Text mail UK"]
     assert orders[: orders.index("}")] == [
-        "uuid id PK",
-        "uuid customer_id FK",
-        "timestamp_with_time_zone ordered_at",
+        "Uuid id PK",
+        "Uuid customer_id FK",
+        "DateTime ordered_at",
     ]
     assert 'orders }o--|| customers : "customer_id"' in lines
-    assert "schema_migrations" not in diagram
+    assert [line for line in lines if line.endswith("{")] == ["customers {", "orders {"]

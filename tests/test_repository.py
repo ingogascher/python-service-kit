@@ -1,0 +1,58 @@
+"""Die gängigen Befehle der Basisklasse aller Repositories (049 S-015)."""
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import NullPool, create_engine
+from sqlalchemy.exc import MultipleResultsFound
+from sqlalchemy.orm import Session
+
+from tests.database_support import DATABASES, empty, ids_and_titles
+from tests.notes_store import Base, NoteRow, Notes, StoredNote
+from tests.support import result_of
+
+VERSION = datetime(2026, 1, 1, 12, tzinfo=UTC)
+FIRST = StoredNote(id="n1", version=VERSION, title="same")
+SECOND = StoredNote(id="n2", title="same")
+THIRD = StoredNote(id="n3", title="other")
+FOURTH = StoredNote(id="n4", title="new")
+REPLACED = StoredNote(id="n1", title="replaced")
+ALL = [FIRST, SECOND, THIRD]
+
+
+@pytest.mark.parametrize("database", DATABASES)
+@pytest.mark.parametrize(
+    ("command", "answer", "stored"),
+    [
+        pytest.param(lambda notes: notes.get_by_id("n1"), FIRST, ALL, id="by key"),
+        pytest.param(lambda notes: notes.get_by_id("n9"), None, ALL, id="by key, unknown"),
+        pytest.param(lambda notes: notes.get(title="other"), THIRD, ALL, id="by title, one"),
+        pytest.param(lambda notes: notes.get(title="none"), None, ALL, id="by title, none"),
+        pytest.param(lambda notes: notes.get(title="same"), MultipleResultsFound, ALL, id="by title, two"),
+        pytest.param(lambda notes: notes.get_all(), ALL, ALL, id="all"),
+        pytest.param(lambda notes: notes.save(FOURTH), None, [*ALL, FOURTH], id="save, new key"),
+        pytest.param(
+            lambda notes: notes.save(REPLACED), None, [REPLACED, SECOND, THIRD], id="save, known key"
+        ),
+        pytest.param(lambda notes: notes.delete("n1"), True, [SECOND, THIRD], id="delete"),
+        pytest.param(lambda notes: notes.delete("n9"), False, ALL, id="delete, unknown"),
+    ],
+)
+def test_tc_049_014_given_three_notes_when_using_an_inherited_command_then_its_answer_and_state(
+    database: str, command: Callable[[Notes], object], answer: object, stored: list[StoredNote]
+) -> None:
+    # given
+    with empty(database) as url:
+        engine = create_engine(url, poolclass=NullPool)
+        Base.metadata.create_all(engine)
+        with Session(engine) as session, session.begin():
+            session.add_all([NoteRow(**note.model_dump()) for note in (THIRD, FIRST, SECOND)])
+
+        # when
+        with Session(engine) as session, session.begin():
+            result = result_of(lambda: command(Notes(session)))
+
+        # then
+        assert (type(result) if isinstance(result, Exception) else result) == answer
+        assert ids_and_titles(url) == [(note.id, note.title) for note in stored]

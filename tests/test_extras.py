@@ -18,7 +18,7 @@ PARTS: dict[str, tuple[str, dict[str, str]]] = {
     "cache": ("python_service_kit.cache", {"opentelemetry-api": "opentelemetry", "redis": "redis"}),
     "database": ("python_service_kit.seeding", {"psycopg": "psycopg", "psycopg-pool": "psycopg_pool"}),
 }
-BASE = {"pyjwt"}
+BASE = {"pyjwt", "pydantic"}
 OTHERS = {"fastapi": "fastapi", "jsonschema": "jsonschema"}
 ALL = OTHERS | {package: module for _, packages in PARTS.values() for package, module in packages.items()}
 

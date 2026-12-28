@@ -14,6 +14,8 @@ from opentelemetry import metrics
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
+from python_service_kit.settings import Settings
+
 LONGEST_LIFETIME = timedelta(weeks=1)
 FAILURE_LIFETIME = timedelta(seconds=10)
 # Genauer kennt Redis keine Dauer.
@@ -47,11 +49,22 @@ class SourceFailed(Exception):
 
 @dataclass(frozen=True)
 class CacheConfig:
-    """Zugang eines Service; seine Einträge beginnen mit dem Namen des Benutzers."""
+    """Zugang eines Service; seine Einträge beginnen mit dem Namen des Benutzers.
+
+    `in_memory` legt sie in den Speicher des Prozesses statt nach Redis: nur für Tests.
+    """
 
     url: str
     user: str
     password: str = field(repr=False)
+    in_memory: bool = False
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> CacheConfig:
+        """Aus `CACHE_URL`, `CACHE_USER` und `CACHE_PASSWORD`; `CACHE_LOCATION=memory` braucht sie nicht und
+        gilt nur in der Umgebung `test`.
+        """
+        raise NotImplementedError
 
 
 @dataclass(frozen=True)
@@ -70,7 +83,9 @@ class Cache:
     """Der Zugang eines Service zu Redis. Ohne Redis arbeitet er weiter, er merkt sich nur nichts."""
 
     def __init__(self, config: CacheConfig, clock: Callable[[], float] = time.monotonic) -> None:
-        self._entries = _Entries(config, clock)
+        self._entries: _Entries | _MemoryEntries = (
+            _MemoryEntries(clock) if config.in_memory else _Entries(config, clock)
+        )
         self._user = config.user
         self._lock = Lock()
         self._areas: dict[tuple[str, int], Area] = {}
@@ -94,7 +109,7 @@ class Cache:
 class Area:
     """Einträge einer Art, siehe `Cache.area`."""
 
-    def __init__(self, entries: _Entries, name: str, prefix: str) -> None:
+    def __init__(self, entries: _Entries | _MemoryEntries, name: str, prefix: str) -> None:
         self._entries = entries
         self._name = name
         self._prefix = prefix
@@ -136,6 +151,23 @@ class Area:
             raise
         self._entries.write(self._prefix + key, _CONTENT, fresh.content, fresh.lifetime)
         return fresh.content
+
+
+class _MemoryEntries:
+    """Dieselben Einträge im Speicher des Prozesses."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        # Je Name Art, Inhalt und bis wann der Eintrag gilt.
+        self.stored: dict[str, tuple[bytes, bytes, float]] = {}
+
+    def read(self, name: str, area: str) -> tuple[bytes, bytes] | None:
+        """Art und Inhalt des Eintrags; keiner, wenn er fehlt oder abgelaufen ist."""
+        raise NotImplementedError
+
+    def write(self, name: str, kind: bytes, content: bytes, lifetime: timedelta) -> None:
+        """Legt den Eintrag ab; ein Fehler ersetzt nie einen gültigen."""
+        raise NotImplementedError
 
 
 class _Entries:

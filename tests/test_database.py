@@ -1,29 +1,31 @@
-"""Migrationen, neuester Stand und Testdaten gegen das Wegwerf-PostgreSQL (003 S-005, S-013, S-021, S-022)."""
+"""Migrationen, neuester Stand und Testdaten (049 S-004, S-014; 003 S-013, S-019, S-021, S-022)."""
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 
 import psycopg
 import pytest
+from psycopg import OperationalError
 
 from python_service_kit.database import MigrationFailed, keep_newest, migrate, open_pool
-from python_service_kit.overview.datamodel import find_migrations
 from python_service_kit.seeding import Seed, SeedingRefused, fill
 from tests.broker_support import Proxy
-from tests.database_support import empty_database, execute, rows
+from tests.database_support import DATABASES, empty, empty_database, execute, rows, tables
 from tests.support import raised, result_of
 
 pytestmark = pytest.mark.database
 
-FIRST = (
+CREATE_NOTE = (
     "CREATE TABLE note (id text PRIMARY KEY, version timestamptz, title text, state text DEFAULT 'active')"
 )
-SECOND = "CREATE TABLE tag (id text)"
-DONE = "SELECT name FROM schema_migrations ORDER BY applied_at"
 NOTES = "SELECT id, version, title FROM note ORDER BY id"
+TITLES = "SELECT title FROM note"
+COUNT = "SELECT count(*) FROM note"
+IDS = "SELECT id FROM note"
 REFERENCE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 DEV = {"DEPLOYMENT_ENVIRONMENT_NAME": "dev"}
 
@@ -37,96 +39,84 @@ def url() -> Iterator[str]:
 @pytest.fixture
 def notes(url: str) -> str:
     """Eine Datenbank mit der Tabelle der Notizen."""
-    execute(url, FIRST)
+    execute(url, CREATE_NOTE)
     return url
 
 
-def write_migrations(directory: Path, *statements: str) -> Path:
-    for number, statement in enumerate(statements, start=1):
-        (directory / f"{number:04}.sql").write_text(statement)
+NOTE = """op.create_table(
+        "note",
+        sa.Column("id", sa.Text(), primary_key=True),
+        sa.Column("version", sa.DateTime(timezone=True)),
+        sa.Column("title", sa.Text()),
+        sa.Column("state", sa.Text()),
+    )"""
+TAG = 'op.create_table("tag", sa.Column("id", sa.Text(), primary_key=True))'
+THIRD = 'op.create_table("third", sa.Column("id", sa.Text(), primary_key=True))'
+FAILS = f'{TAG}\n    op.drop_table("nowhere")'
+
+
+def write_chain(directory: Path, **steps: str) -> Path:
+    """Je Schritt eine Migration, die den vorigen als Vorgängerin nennt; ihre Dateien heißen rückwärts."""
+    predecessor = None
+    for number, (name, step) in enumerate(steps.items()):
+        (directory / f"{9 - number}_{name}.py").write_text(
+            f"import sqlalchemy as sa\nfrom alembic import op\n\nrevision = {name!r}\n"
+            f"down_revision = {predecessor!r}\n\n\ndef upgrade() -> None:\n    {step}\n"
+        )
+        predecessor = name
     return directory
 
 
+@pytest.mark.parametrize("database", DATABASES)
 @pytest.mark.parametrize(
     ("already", "applied"),
     [
-        pytest.param(0, ["0001.sql", "0002.sql"], id="empty database"),
-        pytest.param(1, ["0002.sql"], id="first applied, with data"),
-        pytest.param(2, [], id="both applied"),
+        pytest.param({}, ["note", "tag"], id="empty database"),
+        pytest.param({"note": NOTE}, ["tag"], id="first applied, with data"),
+        pytest.param({"note": NOTE, "tag": TAG}, [], id="both applied"),
     ],
 )
-def test_tc_003_006_given_a_database_when_migrating_then_each_once_in_order(
-    url: str, tmp_path: Path, already: int, applied: list[str]
+def test_tc_049_011_ersetzt_003_tc_006_given_a_database_when_migrating_then_each_once_along_the_chain(
+    database: str, tmp_path: Path, already: dict[str, str], applied: list[str]
 ) -> None:
     # given
-    if already:
-        migrate(url, write_migrations(tmp_path, *[FIRST, SECOND][:already]))
-        execute(url, "INSERT INTO note VALUES ('kept')")
-    write_migrations(tmp_path, FIRST, SECOND)
+    with empty(database) as url:
+        if already:
+            setup_error = raised(lambda: migrate(url, write_chain(tmp_path, **already)))
+            setup_error = setup_error or raised(lambda: store_kept(url))
+        else:
+            setup_error = None
+        write_chain(tmp_path, note=NOTE, tag=TAG)
 
-    # when
-    result = migrate(url, tmp_path)
+        # when
+        result = result_of(lambda: migrate(url, tmp_path))
 
-    # then
-    assert result == applied
-    assert rows(url, DONE) == [("0001.sql",), ("0002.sql",)]
-    assert rows(url, "SELECT id FROM note") == ([("kept",)] if already else [])
-    assert rows(url, "SELECT id FROM tag") == []
-
-
-@pytest.mark.parametrize(
-    "broken",
-    [
-        pytest.param(f"{SECOND}; SELECT 1 / 0", id="a statement fails"),
-        pytest.param(f"BEGIN;\n{SECOND};\nCOMMIT;\nSELECT 1 / 0", id="ends the transaction itself"),
-    ],
-)
-def test_tc_003_007_given_a_broken_migration_when_migrating_then_it_is_named_and_nothing_of_it_stays(
-    url: str, tmp_path: Path, broken: str
-) -> None:
-    # given
-    write_migrations(tmp_path, FIRST, broken, "CREATE TABLE third ()")
-
-    # when
-    error = raised(lambda: migrate(url, tmp_path))
-
-    # then
-    assert isinstance(error, MigrationFailed)
-    assert "0002.sql" in str(error)
-    assert rows(url, DONE) == [("0001.sql",)]
-    assert rows(url, "SELECT to_regclass('note')::text, to_regclass('tag'), to_regclass('third')") == [
-        ("note", None, None)
-    ]
+        # then
+        assert setup_error is None
+        assert result == applied
+        assert tables(url) == {"note", "tag"}
+        assert rows(url, IDS) == ([("kept",)] if already else [])
 
 
-def test_tc_003_006_given_numbers_of_different_length_when_migrating_then_by_number(
-    url: str, tmp_path: Path
-) -> None:
-    # given
-    (tmp_path / "10_tag.sql").write_text("ALTER TABLE note ADD COLUMN tag text")
-    (tmp_path / "2_note.sql").write_text(FIRST)
-
-    # when
-    result = result_of(lambda: migrate(url, tmp_path))
-
-    # then
-    assert result == ["2_note.sql", "10_tag.sql"]
+def store_kept(url: str) -> None:
+    """Daten von vorher."""
+    execute(url, "INSERT INTO note (id) VALUES ('kept')")
 
 
-def test_tc_003_006_given_numbers_of_different_length_when_finding_them_for_the_overview_then_by_number(
+@pytest.mark.postgres
+def test_tc_049_011_ersetzt_003_tc_007_given_a_failing_migration_when_migrating_then_nothing_of_it_stays(
     tmp_path: Path,
 ) -> None:
     # given
-    directory = tmp_path / "migrations"
-    directory.mkdir()
-    for name in ("10_tag.sql", "2_note.sql"):
-        (directory / name).write_text(FIRST)
+    write_chain(tmp_path, note=NOTE, tag=FAILS, third=THIRD)
+    with empty("postgres") as url:
+        # when
+        error = raised(lambda: migrate(url, tmp_path))
 
-    # when
-    found = find_migrations(tmp_path)
-
-    # then
-    assert [file.name for file in found.files] == ["2_note.sql", "10_tag.sql"]
+        # then
+        assert isinstance(error, MigrationFailed)
+        assert "tag" in str(error)
+        assert tables(url) == {"note"}
 
 
 OLD, NEW = REFERENCE, REFERENCE + timedelta(milliseconds=500)
@@ -160,7 +150,7 @@ def test_tc_003_017_given_a_stored_state_when_one_arrives_then_the_newest_stays(
 
     # then
     assert saved == (kept == "received")
-    assert rows(notes, "SELECT title FROM note") == [(kept,)]
+    assert rows(notes, TITLES) == [(kept,)]
 
 
 def test_tc_003_017_given_a_stored_state_without_a_version_when_one_arrives_then_the_received_stays(
@@ -177,7 +167,40 @@ def test_tc_003_017_given_a_stored_state_without_a_version_when_one_arrives_then
 
     # then
     assert saved
-    assert rows(notes, "SELECT title FROM note") == [("received",)]
+    assert rows(notes, TITLES) == [("received",)]
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("first", [OLD, NEW], ids=["the older first", "the newer first"])
+def test_tc_049_003_given_two_states_at_once_when_the_first_is_committed_then_the_newest_stays(
+    notes: str, first: datetime
+) -> None:
+    # given
+    second = NEW if first == OLD else OLD
+
+    def store_second() -> None:
+        with psycopg.connect(notes) as connection:
+            keep_newest(connection, "note", "id", "version", state_of(second))
+
+    with ThreadPoolExecutor(1) as other, psycopg.connect(notes) as connection:
+        keep_newest(connection, "note", "id", "version", state_of(first))
+        waiting = other.submit(store_second)
+        sleep(0.5)  # so lange braucht die zweite höchstens, bis sie an der ersten hängt
+        waits = not waiting.done()
+
+        # when
+        connection.commit()
+        failure = waiting.exception(timeout=10)
+
+    # then
+    assert waits
+    assert failure is None
+    assert rows(notes, NOTES) == [("n1", NEW, NEW.isoformat())]
+
+
+def state_of(version: datetime) -> dict[str, object]:
+    """Der Stand der einen Notiz zu dieser Zeit."""
+    return {"id": "n1", "version": version, "title": version.isoformat()}
 
 
 def write_notes(seed: Seed) -> None:
@@ -208,7 +231,7 @@ def test_tc_003_024_given_dev_or_test_when_filling_then_data(notes: str, environ
     fill(notes, env, REFERENCE, write_notes)
 
     # then
-    assert rows(notes, "SELECT count(*) FROM note") == [(2,)]
+    assert rows(notes, COUNT) == [(2,)]
 
 
 @pytest.mark.parametrize(
@@ -269,7 +292,7 @@ def test_tc_003_025_given_two_databases_when_filling_both_then_the_same_data(not
     # given
     fill(notes, DEV, REFERENCE, write_notes)
     with empty_database() as other:
-        execute(other, FIRST)
+        execute(other, CREATE_NOTE)
 
         # when
         fill(other, DEV, REFERENCE, write_notes)
@@ -293,7 +316,7 @@ def test_pool_given_a_silent_database_when_asking_then_an_error_in_time(url: str
     failure = raised(pool.getconn)
 
     # then
-    assert isinstance(failure, psycopg.OperationalError)
+    assert isinstance(failure, OperationalError)
     assert monotonic() - begin < 10
 
 

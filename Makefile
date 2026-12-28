@@ -135,7 +135,7 @@ test-namen: ## Namen je Clone (tests/clone-namen.sh, auf dem Host, ohne Containe
 	@bash tests/clone-namen.sh
 
 test-unit: dev-ensure ## pytest ohne Datenbank, RabbitMQ und Redis (beginnt die Abdeckung)
-	$(DEV_EXEC) pytest -m "not database and not broker and not cache" --cov --cov-report= --cov-fail-under=0
+	$(DEV_EXEC) pytest -m "not database and not postgres and not broker and not cache" --cov --cov-report= --cov-fail-under=0
 
 # RabbitMQ entsteht je Lauf neu, mit Warteschlangen, Benutzern und Rechten wie im Stack und zufälligen Passwörtern; danach
 # geht es wieder weg, auch wenn die Tests scheitern: Es zählt deren Exit-Code. TESTS wählt einzelne (`TESTS='-k 003_014'`).
@@ -156,7 +156,7 @@ test-integration: dev-ensure rabbitmq-setup-image ## pytest gegen Wegwerf-Postgr
 	&& docker exec -e TEST_RABBITMQ_URL=amqp://$(BROKER):5672/ -e TEST_RABBITMQ_PASSWORD=$$service \
 		-e TEST_RABBITMQ_MANAGEMENT_URL=http://$(BROKER):15672 -e TEST_RABBITMQ_ADMIN_PASSWORD=$$admin \
 		-e TEST_CACHE_URL=redis://$(CACHE):6379 -e TEST_CACHE_PASSWORD=$$service $(DEV_CONTAINER) \
-		pytest -m "database or broker or cache" --cov --cov-append --cov-report= --cov-fail-under=0 $(TESTS); \
+		pytest -m "database or postgres or broker or cache" --cov --cov-append --cov-report= --cov-fail-under=0 $(TESTS); \
 	status=$$?; docker rm -fv $(BROKER) $(CACHE) >/dev/null 2>&1; exit $$status
 
 # Einmal aus dem Tag von go-service-kit gebaut (ohne Cache, räumt auf wie jeder Build), danach wiederverwendet.

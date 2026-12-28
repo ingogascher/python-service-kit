@@ -11,16 +11,16 @@ license = "MIT"
 license-files = ["LICENSE"]
 # 3.14 bleibt zugelassen: der crawler in my-entertainment läuft auf 3.14 (Twisted); das Gate prüft auf 3.15.
 requires-python = ">=3.14"
-# Die Token-Prüfung (python_service_kit.auth) braucht nur PyJWT mit Kryptografie, mindestens in der Version der Quelle
-# (user-data-service in my-entertainment).
-dependencies = ["pyjwt[crypto]>=2.15.1"]
+# Die Token-Prüfung (python_service_kit.auth) braucht PyJWT mit Kryptografie, mindestens in der Version der Quelle
+# (user-data-service in my-entertainment); Pydantic brauchen alle Teile: Jedes Datenobjekt ist ein Modell.
+dependencies = ["pydantic>=2.13", "pyjwt[crypto]>=2.15.1"]
 
 # Die FastAPI-Abhängigkeit (python_service_kit.fastapi) nur mit dem Zusatz: python-service-kit[fastapi].
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.168.3"]
 # Jeder weitere Teil bringt nur seine eigenen Pakete mit; ein Service wählt, was er braucht.
 logs = ["opentelemetry-api>=1.46.2"]
-messaging = ["opentelemetry-api>=1.46.2", "pika>=1.5.2", "pydantic>=2.13"]
+messaging = ["opentelemetry-api>=1.46.2", "pika>=1.5.2"]
 database = ["psycopg[binary]>=3.3.10", "psycopg-pool>=3.3.1"]
 cache = ["opentelemetry-api>=1.46.2", "redis>=8.2"]
 # Die Prüfung gegen das Vertrags-Repo: nur unter den Werkzeugen der Tests einbinden.
@@ -35,6 +35,8 @@ overview = ["fastapi>=0.168.3", "psycopg[binary]>=3.3.10", "pyyaml>=6.0.5"]
 dev = [
     "fastapi==0.168.3",
     "httpx2==2.18.1",
+    "sqlalchemy[asyncio]==2.1.10",
+    "alembic==1.20.1",
     "psycopg[binary]==3.3.10",
     "psycopg-pool==3.3.4",
     "pydantic==2.14.4",
@@ -46,6 +48,7 @@ dev = [
     "opentelemetry-exporter-otlp-proto-http==1.46.2",
     "opentelemetry-instrumentation-fastapi==0.67b2",
     "opentelemetry-instrumentation-psycopg==0.67b2",
+    "opentelemetry-instrumentation-sqlalchemy==0.67b2",
     "uvicorn==0.58.0",
     "pyyaml==6.0.5",
     "types-pyyaml==6.0.12.20261220",
@@ -69,6 +72,7 @@ testpaths = ["tests"]
 norecursedirs = ["testdata"]
 addopts = "-ra"
 markers = [
+    "postgres: braucht das Wegwerf-PostgreSQL (make test-integration)",
     "database: braucht das Wegwerf-PostgreSQL des Dev-Containers (make test-integration)",
     "broker: braucht dazu das Wegwerf-RabbitMQ (make test-integration)",
     "cache: braucht das Wegwerf-Redis (make test-integration)",
