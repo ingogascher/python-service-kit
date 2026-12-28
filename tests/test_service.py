@@ -165,7 +165,7 @@ SILENT = {
 
 
 @pytest.mark.parametrize(
-    ("database", "status"),
+    ("kind_of_database", "status"),
     [
         pytest.param("sqlite", 200, id="sqlite answers, RabbitMQ unreachable"),
         pytest.param(
@@ -179,15 +179,15 @@ SILENT = {
     ],
 )
 def test_tc_003_005_given_a_service_when_asking_for_its_health_then_status_within_five_seconds(
-    url: str, database: str, status: int
+    url: str, kind_of_database: str, status: int
 ) -> None:
     # given
-    with SILENT.get(database, silent_server)() as silent:
-        if database == "none":
+    with SILENT.get(kind_of_database, silent_server)() as silent:
+        if kind_of_database == "none":
             app = FastAPI()
             app.include_router(health_router())
         else:
-            app = create_app(settings(url if database in ("sqlite", "postgres") else silent))
+            app = create_app(settings(url if kind_of_database in ("sqlite", "postgres") else silent))
         with TestClient(app) as client:
             started = time.monotonic()
 
