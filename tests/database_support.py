@@ -1,41 +1,19 @@
-"""Datenbanken der Tests: je Test eine eigene leere, danach wieder weg."""
+"""Die Notizen des Beispiel-Service in der Datenbank eines Tests, angelegt und gelesen ohne Repository."""
 
-import os
-from collections.abc import Iterator
-from contextlib import AbstractContextManager, closing
+from contextlib import closing
 from typing import Any
 
 import pytest
 from sqlalchemy import NullPool, Select, create_engine, inspect, select
 
 from python_service_kit.database import open_database
-from python_service_kit.testing import empty_database
 from tests.notes_store import Base, NoteRow, StoredNote
-
-# Jeder Test mit Datenbank läuft auf beiden (049 S-002).
-DATABASES = [pytest.param("sqlite"), pytest.param("postgres", marks=pytest.mark.postgres)]
-# Für die wenigen Tests, die nur Postgres kann: gleichzeitige Zugriffe, Ausfall, gescheiterte Migration.
-only_postgres = pytest.mark.parametrize(
-    "database", [pytest.param("postgres", marks=pytest.mark.postgres)], indirect=True
-)
-
-
-@pytest.fixture(params=DATABASES)
-def database(request: pytest.FixtureRequest) -> str:
-    """Die Art der Datenbank, einmal jede; aktiv über tests/conftest.py."""
-    return str(request.param)
 
 
 @pytest.fixture
-def url(database: str) -> Iterator[str]:
-    """Die Adresse einer leeren Datenbank dieser Art; aktiv über tests/conftest.py."""
-    with empty(database) as address:
-        yield address
-
-
-def empty(database: str) -> AbstractContextManager[str]:
-    """Die Adresse einer neuen, leeren Datenbank dieser Art."""
-    return empty_database(os.environ["TEST_DATABASE_URL"] if database == "postgres" else "")
+def url(empty_url: str) -> str:
+    """Kurz für `empty_url`; aktiv über tests/conftest.py."""
+    return empty_url
 
 
 def create_notes(url: str, *notes: StoredNote) -> None:

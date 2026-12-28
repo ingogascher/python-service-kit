@@ -5,12 +5,14 @@ from datetime import datetime
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from python_service_kit.database import UtcDateTime
+from python_service_kit.database import COLUMN_TYPES
 from python_service_kit.repository import Repository
 
 
 class Base(DeclarativeBase):
     """Die Tabellen des Beispiel-Service."""
+
+    type_annotation_map = COLUMN_TYPES
 
 
 class NoteRow(Base):
@@ -19,7 +21,7 @@ class NoteRow(Base):
     __tablename__ = "note"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    version: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    version: Mapped[datetime | None]
     title: Mapped[str | None]
 
 

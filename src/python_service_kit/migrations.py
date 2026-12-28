@@ -4,8 +4,9 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from alembic.runtime.migration import RevisionStep
+from alembic.runtime.migration import MigrationStep, RevisionStep
 from alembic.script import ScriptDirectory
+from alembic.script.revision import RevisionError
 from alembic.util import CommandError
 
 
@@ -26,8 +27,11 @@ class Chain:
     def steps_after(self, applied: Sequence[str]) -> list[RevisionStep]:
         """Was nach diesen, schon angewandten noch kommt."""
         with _named():
-            # Der Weg, den auch `alembic upgrade head` geht.
-            return self._scripts._upgrade_revs("head", applied)  # type: ignore[arg-type]
+            missing = list(self._scripts.iterate_revisions("head", tuple(applied), implicit_base=True))
+        return [
+            MigrationStep.upgrade_from_script(self._scripts.revision_map, revision)
+            for revision in reversed(missing)
+        ]
 
 
 def read_chain(directory: Path) -> Chain:
@@ -42,5 +46,5 @@ def read_chain(directory: Path) -> Chain:
 def _named() -> Iterator[None]:
     try:
         yield
-    except CommandError as error:
+    except (CommandError, RevisionError) as error:
         raise BrokenChain(f"migrations: {error}") from error

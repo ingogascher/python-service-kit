@@ -30,6 +30,8 @@ type Transaction = Session
 PING_TIMEOUT = timedelta(seconds=4)
 # Womit eine Anfrage scheitert, solange die Datenbank nicht antwortet.
 UNAVAILABLE = (OperationalError, NoFreeConnection)
+# Was ein Ablauf fängt, wenn die Datenbank scheitert, egal woran.
+DatabaseError = SQLAlchemyError
 
 
 class MigrationFailed(Exception):
@@ -56,6 +58,10 @@ class UtcDateTime(TypeDecorator[datetime]):
         if value is None:
             return None
         return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+# Für die Basisklasse der Tabellen (`type_annotation_map = COLUMN_TYPES`): `Mapped[datetime]` ist in UTC.
+COLUMN_TYPES = {datetime: UtcDateTime}
 
 
 class Database:

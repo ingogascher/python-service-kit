@@ -193,7 +193,8 @@ with database.transaction() as session:  # am Ende bestätigt, bei einer Ausnahm
 | `open_database(url, max_size=10)` | die Verbindungen des Service; vor jeder Ausgabe gefragt, eine verstummte wird ersetzt. Ohne Antwort scheitert die Anfrage nach wenigen Sekunden mit einem Fehler aus `UNAVAILABLE` |
 | `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
 | `migrate(url, Path("migrations"))` | jede neue Migration von Alembic in der Reihenfolge ihrer Kette, je eine Transaktion; liefert ihre Kennungen. Scheitert eine, bleibt von ihr nichts, und `MigrationFailed` nennt sie |
-| `UtcDateTime` | Spaltentyp für Zeitpunkte: nimmt nur welche mit Zeitzone und liefert immer UTC |
+| `UtcDateTime` | Spaltentyp für Zeitpunkte: nimmt nur welche mit Zeitzone und liefert immer UTC. Mit `type_annotation_map = COLUMN_TYPES` in der Basisklasse der Tabellen gilt er für jedes `Mapped[datetime]` |
+| `DatabaseError` | was ein Ablauf fängt, wenn die Datenbank scheitert, egal woran |
 | `Transaction` | der Typ von `session`, damit nur Repositories SQLAlchemy einbinden |
 
 **Zeitgrenzen des Treibers** stehen in der Adresse. Mit ihnen endet auch eine laufende Abfrage, wenn die Leitung abbricht:
@@ -203,11 +204,15 @@ with database.transaction() as session:  # am Ende bestätigt, bei einer Ausnahm
 gängigen Befehle, eines für ein Aggregate oder nur zum Lesen gestaltet der Service frei:
 
 ```python
-class NoteRow(Base):  # Base: die DeclarativeBase des Service
+class Base(DeclarativeBase):
+    type_annotation_map = COLUMN_TYPES
+
+
+class NoteRow(Base):
     __tablename__ = "note"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    version: Mapped[datetime] = mapped_column(UtcDateTime)
+    version: Mapped[datetime]
     title: Mapped[str]
 
 
@@ -227,8 +232,9 @@ class Notes(Repository[NoteRow, Note, str]):  # Tabelle, Modell, Typ des Schlüs
 | `get_by_id(key)` | das Modell oder `None`; bei einem zusammengesetzten Schlüssel ein Tupel |
 | `get(title="Milk")` | das eine mit diesen Feldwerten oder `None`; passen mehrere, `MultipleResultsFound` |
 | `get_all()` | alle, nach Schlüssel geordnet |
-| `save(note)` | legt an oder ersetzt unter demselben Schlüssel, auch wenn ein anderer ihn gerade anlegt |
-| `keep_newest(note)` | speichert nur, wenn unter dem Schlüssel nichts Neueres steht, und sagt, ob; so schaden doppelte, verspätete und vertauschte Events nicht. Neuer sagt die Spalte `version` oder die, die das Repository unter `version = "modified_at"` nennt |
+| `save(note)` | legt an oder ersetzt unter demselben Schlüssel, auch wenn ein anderer ihn gerade anlegt. Ohne Schlüssel (`None`) vergibt ihn die Datenbank |
+| `save_all(notes)` | wie `save` für jedes, mit wenigen Abfragen; für einen Schreiber zur Zeit und nicht für zusammengesetzte Schlüssel |
+| `keep_newest(note)` | speichert nur, wenn unter dem Schlüssel nichts Neueres steht, und sagt, ob; so schaden doppelte, verspätete und vertauschte Events nicht. Neuer sagt die Spalte `version` |
 | `delete(key)` | löscht und sagt, ob es etwas gab |
 
 Jedes Feld des Modells ist eine gleichnamige Spalte; wo nicht, überschreibt das Repository `_model_of` und `_values_of`. Es beginnt
@@ -260,8 +266,22 @@ Listen und JSON sind `sa.JSON()`, mit `none_as_null=True`, wenn `None` „kein W
 `DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist und `OTEL_RESOURCE_ATTRIBUTES` keine andere Umgebung nennt. `seed.id("name")`, `seed.random` und `seed.ago(…)` liefern bei jedem
 Lauf mit demselben Bezugsdatum dieselben Werte; wer mit `Notes(seed.session).save(…)` oder `keep_newest` schreibt, verdoppelt nichts.
 
-**Tests:** `with empty_database() as url:` (Modul `testing`) gibt jedem Test eine eigene leere SQLite-Datei,
-`empty_database(server)` ein eigenes Schema in einem Wegwerf-PostgreSQL. So laufen dieselben Tests auf beiden.
+**Tests** laufen auf SQLite und auf PostgreSQL. `tests/conftest.py` bindet die Fixtures `kind_of_database` und `empty_url` aus dem Modul
+`pytest_databases` ein:
+
+```python
+from python_service_kit.pytest_databases import empty_url, kind_of_database
+
+
+@pytest.fixture
+def database_url(empty_url: str) -> str:
+    migrate(empty_url, MIGRATIONS)
+    return empty_url
+```
+
+Jeder Test mit `database_url` läuft so einmal je Datenbank, der mit PostgreSQL unter dem Marker `postgres` und mit `TEST_DATABASE_URL`.
+`@only_postgres` beschränkt einen Test darauf, `on_both(…, id=…)` und `on_postgres(…, id=…)` ein einzelnes Beispiel. Ohne pytest gibt
+`with empty_database() as url:` (Modul `testing`) eine leere SQLite-Datei, `empty_database(server)` ein eigenes Schema in einem PostgreSQL.
 
 ### Regeln im Gate
 
@@ -320,6 +340,11 @@ content = pages.fetch(address, load)
   In die Prüfung unter `/healthz` gehört der Cache deshalb nicht.
 - **Zugang:** Jeder Eintrag beginnt mit dem Namen des Benutzers. In Redis genügen `~<benutzer>:* +get +set`.
 - **Messwert:** `cache.lookups` zählt je `cache.area` und `cache.result` (`hit`, `miss`), nur wenn Redis geantwortet hat.
+
+**Tests** laufen mit dem Cache im Speicher und in Redis, über eine Fixture mit `params=CACHE_PLACES`, die
+`empty_cache(request.param, "shop-service")` liefert (Modul `pytest_cache`). `cache()` ist der Cache eines frisch gestarteten Service, `environment`
+führt einen ganzen Service dorthin, `entries()` nennt jeden Eintrag mit seiner Restdauer, `let_expire()` lässt alle ablaufen. Redis läuft unter dem
+Marker `cache` und braucht `TEST_CACHE_URL` und `TEST_CACHE_PASSWORD`.
 
 In den Cache gehört nichts, was es nur dort gibt, und nichts Personenbezogenes.
 

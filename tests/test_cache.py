@@ -14,30 +14,20 @@ from fastapi.testclient import TestClient
 
 from python_service_kit.cache import Area, Cache, CacheConfig, SourceFailed
 from python_service_kit.health import health_router
+from python_service_kit.pytest_cache import CachePlace, empty_cache, redis_itself
 from python_service_kit.settings import InvalidSettings, Settings
 from tests.broker_support import Proxy, wait_until
-from tests.cache_support import (
-    HOUR,
-    USER,
-    Clock,
-    MemoryPlace,
-    Place,
-    RedisPlace,
-    Source,
-    config,
-    redis_itself,
-)
+from tests.cache_support import HOUR, USER, Clock, Source, config
 from tests.support import result_of
 
 VERSION = 2
 WEEK = timedelta(weeks=1)
-PLACES: dict[str, type[Place]] = {"redis": RedisPlace, "memory": MemoryPlace}
 
 
 @pytest.fixture
-def place(request: pytest.FixtureRequest) -> Place:
+def place(request: pytest.FixtureRequest) -> CachePlace:
     """Der leere Ablageort des Beispiels; ohne Angabe Redis."""
-    return PLACES[getattr(request, "param", "redis")]()
+    return empty_cache(getattr(request, "param", "redis"), USER)
 
 
 def each_place(
@@ -51,22 +41,22 @@ def each_place(
     ]
 
 
-def nothing(_: Place) -> None:
+def nothing(_: CachePlace) -> None:
     """Kein Eintrag."""
 
 
-def store(place: Place, content: bytes = b"stored", version: int = VERSION) -> None:
+def store(place: CachePlace, content: bytes = b"stored", version: int = VERSION) -> None:
     """Ein früherer Lauf des Service hat etwas abgelegt."""
     place.cache().area("note", version).fetch("Größe/1", Source(content).load)
 
 
-def store_expired(place: Place) -> None:
+def store_expired(place: CachePlace) -> None:
     """Ein abgelaufener Eintrag."""
     store(place)
     place.let_expire()
 
 
-def store_unreadable(place: Place) -> None:
+def store_unreadable(place: CachePlace) -> None:
     """Ein beschädigter Eintrag."""
     store(place)
     (name,) = place.entries()
@@ -92,7 +82,7 @@ LARGE = "".join(random.Random(1).choices("äöüß∑∫√ abcdefgh", k=1_250_0
     indirect=["place"],
 )
 def test_tc_009_001_from_cache_or_source(
-    place: Place, given: Callable[[Place], None], content: bytes, requests: int
+    place: CachePlace, given: Callable[[CachePlace], None], content: bytes, requests: int
 ) -> None:
     # given
     given(place)
@@ -107,7 +97,7 @@ def test_tc_009_001_from_cache_or_source(
 
 
 @pytest.mark.parametrize("place", each_place({"read again": ()}), indirect=True)
-def test_tc_009_002_reading_does_not_prolong(place: Place) -> None:
+def test_tc_009_002_reading_does_not_prolong(place: CachePlace) -> None:
     # given
     area, source = place.cache().area("note", VERSION), Source(lifetime=HOUR)
     area.fetch("1", source.load)
@@ -134,7 +124,7 @@ def test_tc_009_002_reading_does_not_prolong(place: Place) -> None:
     ),
     indirect=["place"],
 )
-def test_tc_009_002_longest_lifetime(place: Place, lifetime: timedelta, stored: bool) -> None:
+def test_tc_009_002_longest_lifetime(place: CachePlace, lifetime: timedelta, stored: bool) -> None:
     # given
     area, source = place.cache().area("note", VERSION), Source(lifetime=lifetime)
 
@@ -150,7 +140,7 @@ def test_tc_009_002_longest_lifetime(place: Place, lifetime: timedelta, stored: 
     assert len(place.entries()) == int(stored)
 
 
-def service_of(place: Place, redis_there: bool) -> Cache:
+def service_of(place: CachePlace, redis_there: bool) -> Cache:
     """Der Cache eines frisch gestarteten Service, auf Wunsch mit einem Redis, das es nicht gibt."""
     return place.cache() if redis_there else Cache(config("127.0.0.1:1"))
 
@@ -168,7 +158,7 @@ def service_of(place: Place, redis_there: bool) -> Cache:
     indirect=["place"],
 )
 def test_tc_009_003_ten_at_once(
-    place: Place, different: bool, fails: bool, redis_there: bool, requests: int
+    place: CachePlace, different: bool, fails: bool, redis_there: bool, requests: int
 ) -> None:
     # given
     cache, source, all_asked = service_of(place, redis_there), Source(), Event()
@@ -208,7 +198,7 @@ def test_tc_009_003_ten_at_once(
     indirect=["place"],
 )
 def test_tc_009_004_remembered_failure(
-    place: Place,
+    place: CachePlace,
     failure: Exception,
     redis_there: bool,
     expired: bool,
@@ -238,7 +228,7 @@ def test_tc_009_004_remembered_failure(
 
 
 @pytest.mark.parametrize("place", each_place({"another process was faster": ()}), indirect=True)
-def test_tc_009_004_failure_never_replaces_content(place: Place) -> None:
+def test_tc_009_004_failure_never_replaces_content(place: CachePlace) -> None:
     # given
     area, source = place.cache().area("note", VERSION), Source()
     source.failure = SourceFailed("down")
@@ -296,7 +286,7 @@ def notes(address: str | None = None, clock: Callable[[], float] = time.monotoni
 
 
 @pytest.mark.cache
-def test_tc_009_005_refused_command_is_no_outage(place: Place) -> None:
+def test_tc_009_005_refused_command_is_no_outage(place: CachePlace) -> None:
     # given
     store(place)
     area = notes()
@@ -356,7 +346,7 @@ def test_tc_009_005_without_redis(fails: Callable[[Proxy], None], from_the_start
 
 
 @pytest.mark.cache
-def test_tc_009_005_redis_is_back(place: Place) -> None:
+def test_tc_009_005_redis_is_back(place: CachePlace) -> None:
     # given
     store(place)
     proxy, clock = Proxy(config().url), Clock()

@@ -11,7 +11,8 @@ from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.orm import Session
 
 from python_service_kit.database import open_database
-from tests.database_support import DATABASES, create_notes, empty, ids_and_titles, rows
+from python_service_kit.pytest_databases import DATABASES, empty_database_on
+from tests.database_support import create_notes, ids_and_titles, rows
 from tests.notes_store import Notes, NumberedNote, NumberedNoteRow, NumberedNotes, StoredNote
 from tests.support import result_of
 
@@ -35,7 +36,7 @@ def example(
     return pytest.param(command, answer, stored, end, id=name)
 
 
-@pytest.mark.parametrize("database", DATABASES)
+@pytest.mark.parametrize("kind_of_database", DATABASES)
 @pytest.mark.parametrize(
     ("command", "answer", "stored", "end"),
     [
@@ -59,14 +60,14 @@ def example(
     ],
 )
 def test_tc_049_014_given_three_notes_when_using_an_inherited_command_then_its_answer_and_state(
-    database: str,
+    kind_of_database: str,
     command: Callable[[Notes], object],
     answer: object,
     stored: list[StoredNote],
     end: Callable[[Session], None],
 ) -> None:
     # given
-    with empty(database) as url:
+    with empty_database_on(kind_of_database) as url:
         create_notes(url, THIRD, FIRST, SECOND)
 
         # when

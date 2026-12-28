@@ -26,10 +26,9 @@ from opentelemetry import propagate, trace
 from pika.exceptions import AMQPError
 from pydantic import AwareDatetime, BaseModel, JsonValue
 from sqlalchemy import JSON, select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from python_service_kit.database import Database, Transaction, UtcDateTime
+from python_service_kit.database import COLUMN_TYPES, Database, DatabaseError, Transaction
 from python_service_kit.messaging.connection import ConnectionThread, RabbitConfig
 from python_service_kit.messaging.events import EVENTS_EXCHANGE, Event
 from python_service_kit.messaging.publisher import Publisher
@@ -44,6 +43,8 @@ _SENDER = 1
 class _Base(DeclarativeBase):
     """Die Tabellen des Kits in der Datenbank eines Service."""
 
+    type_annotation_map = COLUMN_TYPES
+
 
 class _WaitingRow(_Base):
     __tablename__ = "event_outbox"
@@ -51,7 +52,7 @@ class _WaitingRow(_Base):
     position: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     id: Mapped[UUID] = mapped_column(unique=True)
     name: Mapped[str]
-    occurred_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    occurred_at: Mapped[datetime]
     body: Mapped[JsonValue] = mapped_column(JSON)
     trace: Mapped[dict[str, str]] = mapped_column(JSON)
 
@@ -65,9 +66,9 @@ class _SenderRow(_Base):
 
 
 class _Waiting(BaseModel, frozen=True, hide_input_in_errors=True):
-    """Ein gespeichertes Event an seiner Stelle in der Reihe."""
+    """Ein wartendes Event an seiner Stelle in der Reihe; ohne Stelle, solange es nicht gespeichert ist."""
 
-    position: int
+    position: int | None = None
     id: UUID
     name: str
     occurred_at: AwareDatetime
@@ -80,7 +81,7 @@ class _Waiting(BaseModel, frozen=True, hide_input_in_errors=True):
         return Event(id=self.id, name=self.name, occurred_at=self.occurred_at, body=body, trace=self.trace)
 
 
-class _Outbox(Repository[_WaitingRow, _Waiting, int]):
+class _Outbox(Repository[_WaitingRow, _Waiting, int | None]):
     """Die wartenden Events."""
 
     table = _WaitingRow
@@ -88,8 +89,8 @@ class _Outbox(Repository[_WaitingRow, _Waiting, int]):
 
     def append(self, event: Event) -> None:
         """Stellt das Event hinten an; die Stelle vergibt die Datenbank."""
-        self._session.add(
-            _WaitingRow(
+        self.save(
+            _Waiting(
                 id=event.id,
                 name=event.name,
                 occurred_at=event.occurred_at,
@@ -97,7 +98,6 @@ class _Outbox(Repository[_WaitingRow, _Waiting, int]):
                 trace=dict(event.trace),
             )
         )
-        self._session.flush()
 
     def oldest(self, count: int) -> list[_Waiting]:
         """Die ältesten, höchstens so viele, das älteste zuerst."""
@@ -107,15 +107,7 @@ class _Outbox(Repository[_WaitingRow, _Waiting, int]):
     def reserve_sending(self) -> bool:
         """Ob diese Transaktion ab jetzt allein senden darf."""
         free = select(_SenderRow).where(_SenderRow.id == _SENDER).with_for_update(skip_locked=True)
-        if self._session.scalars(free).one_or_none() is not None:
-            return True
-        if self._session.get(_SenderRow, _SENDER) is None:
-            raise MissingSenderRow("event_outbox_sender has no row; the migration of the outbox creates it")
-        return False
-
-
-class MissingSenderRow(Exception):
-    """Die Migration des Service hat die Sperrzeile nicht angelegt: Kein Event ginge je hinaus."""
+        return self._session.scalars(free).one_or_none() is not None
 
 
 def add(session: Transaction, event: Event) -> None:
@@ -129,7 +121,7 @@ class OutboxSender(ConnectionThread):
     `wake` nach dem Bestätigen einer Transaktion sendet sofort statt nach `retry_interval`.
     """
 
-    transient = (*ConnectionThread.transient, SQLAlchemyError)
+    transient = (*ConnectionThread.transient, DatabaseError)
 
     def __init__(self, database: Database, config: RabbitConfig) -> None:
         super().__init__(config, "outbox-sender")

@@ -4,6 +4,7 @@ Eines für ein Aggregate aus mehreren Tabellen oder nur zum Lesen gestaltet der 
 """
 
 from collections.abc import Callable, Iterable, Mapping
+from itertools import batched
 from typing import Any
 
 from pydantic import BaseModel
@@ -15,6 +16,9 @@ from python_service_kit.database import Transaction
 
 # So oft beginnt das Speichern neu, wenn ein anderer denselben Schlüssel gerade angelegt oder gelöscht hat.
 _ROUNDS = 3
+# So viele Modelle liest und schreibt `save_all` mit einer Abfrage.
+_AT_ONCE = 500
+_VERSION = "version"
 
 
 class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
@@ -34,8 +38,6 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
 
     table: type[Row]
     model: type[Model]
-    # Die Spalte, an der `keep_newest` erkennt, welcher Stand der neuere ist.
-    version = "version"
 
     def __init__(self, session: Transaction) -> None:
         self._session = session
@@ -56,22 +58,42 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
         return [self._model_of(row) for row in self._session.scalars(ordered)]
 
     def save(self, model: Model) -> None:
-        """Legt das Modell an oder ersetzt das unter demselben Schlüssel."""
+        """Legt das Modell an oder ersetzt das unter demselben Schlüssel.
+
+        Ist der Schlüssel `None`, legt es immer an, und die Datenbank vergibt ihn.
+        """
         self._store(model, lambda _: True)
 
     def save_all(self, models: Iterable[Model]) -> None:
-        """Wie `save` für jedes, mit wenigen Abfragen."""
-        raise NotImplementedError
+        """Wie `save` für jedes, mit wenigen Abfragen; nicht für zusammengesetzte Schlüssel.
+
+        Nur für einen Schreiber zur Zeit: Legt ein anderer inzwischen denselben Schlüssel an, scheitert die
+        Transaktion.
+        """
+        (column,) = self._mapper().primary_key
+        key = self._mapper().get_property_by_column(column).key
+        for some in batched(models, _AT_ONCE, strict=False):
+            new = [self._values_of(model) for model in some]
+            known = self._session.scalars(
+                select(self.table).where(column.in_([values[key] for values in new]))
+            )
+            rows = {getattr(row, key): row for row in known}
+            for values in new:
+                row = rows.get(values[key]) or self.table()
+                _write(row, values)
+                self._session.add(row)
+            self._session.flush()
 
     def keep_newest(self, model: Model) -> bool:
         """Speichert das Modell, wenn unter seinem Schlüssel kein neueres steht; ob es gespeichert wurde.
 
+        Welcher Stand der neuere ist, sagt die Spalte `version`.
         Doppelte, verspätete und vertauschte Events schaden so nicht; ein gleich alter Stand wird übernommen.
         """
-        received = getattr(model, self.version)
+        received = getattr(model, _VERSION)
 
         def is_not_newer(row: Row) -> bool:
-            stored = getattr(row, self.version)
+            stored = getattr(row, _VERSION)
             return stored is None or stored <= received
 
         return self._store(model, is_not_newer)
@@ -107,6 +129,10 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
         values = self._values_of(model)
         mapper = self._mapper()
         key: Any = tuple(values[mapper.get_property_by_column(column).key] for column in mapper.primary_key)
+        if None in key:
+            self._session.add(self.table(**values))
+            self._session.flush()
+            return True
         collisions = 0
         while (row := self._locked(key)) is None:
             try:
@@ -122,8 +148,7 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
     def _replace(self, row: Row, values: Mapping[str, object], replaces: Callable[[Row], bool]) -> bool:
         if not replaces(row):
             return False
-        for name, value in values.items():
-            setattr(row, name, value)
+        _write(row, values)
         self._session.flush()
         return True
 
@@ -133,3 +158,8 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
 
     def _mapper(self) -> Mapper[Row]:
         return inspect(self.table)
+
+
+def _write(row: DeclarativeBase, values: Mapping[str, object]) -> None:
+    for name, value in values.items():
+        setattr(row, name, value)

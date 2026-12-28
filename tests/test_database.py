@@ -11,9 +11,10 @@ from sqlalchemy import func, make_url, select
 from sqlalchemy.exc import OperationalError
 
 from python_service_kit.database import Database, MigrationFailed, migrate, open_database
+from python_service_kit.pytest_databases import DATABASES, POSTGRES, empty_database_on, only_postgres
 from python_service_kit.seeding import Seed, SeedingRefused, fill
 from tests.broker_support import Proxy
-from tests.database_support import DATABASES, create_notes, empty, insert, only_postgres, rows, tables
+from tests.database_support import create_notes, insert, rows, tables
 from tests.notes_store import NoteRow, Notes, StoredNote
 from tests.support import raised, result_of
 
@@ -55,7 +56,7 @@ def write_chain(directory: Path, **steps: str) -> Path:
     return directory
 
 
-@pytest.mark.parametrize("database", DATABASES)
+@pytest.mark.parametrize("kind_of_database", DATABASES)
 @pytest.mark.parametrize(
     ("already", "applied"),
     [
@@ -65,10 +66,10 @@ def write_chain(directory: Path, **steps: str) -> Path:
     ],
 )
 def test_tc_049_011_ersetzt_003_tc_006_given_a_database_when_migrating_then_each_once_along_the_chain(
-    database: str, tmp_path: Path, already: dict[str, str], applied: list[str]
+    kind_of_database: str, tmp_path: Path, already: dict[str, str], applied: list[str]
 ) -> None:
     # given
-    with empty(database) as url:
+    with empty_database_on(kind_of_database) as url:
         if already:
             setup_error = raised(lambda: migrate(url, write_chain(tmp_path, **already)))
             setup_error = setup_error or raised(lambda: store_kept(url))
@@ -97,7 +98,7 @@ def test_tc_049_011_ersetzt_003_tc_007_given_a_failing_migration_when_migrating_
 ) -> None:
     # given
     write_chain(tmp_path, note=NOTE, tag=FAILS, third=THIRD)
-    with empty("postgres") as url:
+    with empty_database_on(POSTGRES) as url:
         # when
         error = raised(lambda: migrate(url, tmp_path))
 
@@ -273,11 +274,11 @@ def test_tc_003_025_given_a_finished_run_when_filling_again_then_nothing_changes
 
 
 def test_tc_003_025_given_two_databases_when_filling_both_then_the_same_data(
-    database: str, notes: str
+    kind_of_database: str, notes: str
 ) -> None:
     # given
     fill(notes, DEV, REFERENCE, write_notes)
-    with empty(database) as other:
+    with empty_database_on(kind_of_database) as other:
         create_notes(other)
 
         # when

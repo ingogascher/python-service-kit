@@ -4,8 +4,10 @@
 
 Kein Service hängt mehr an einer bestimmten Datenbank, und jedes Datenobjekt ist ein Pydantic-Modell.
 
-- `[database]` arbeitet mit SQLAlchemy und Alembic statt mit psycopg. Neu: `open_database`, `UtcDateTime`, `UNAVAILABLE`, die Basisklasse
-  `Repository` (`repository`) und `empty_database` für Tests (`testing`).
+- `[database]` arbeitet mit SQLAlchemy und Alembic statt mit psycopg. Neu: `open_database`, `UtcDateTime`, `COLUMN_TYPES`, `UNAVAILABLE`, `DatabaseError`
+  und die Basisklasse `Repository` (`repository`).
+- Für Tests: `empty_database` (`testing`), dazu mit pytest jeder Test auf beiden Datenbanken (`pytest_databases`) und mit beiden Ablageorten des
+  Caches (`pytest_cache`).
 - `migrate` wendet Migrationen von Alembic in der Reihenfolge ihrer Kette an, statt `*.sql` nach Nummer.
 - `[cache]`: `CacheConfig.from_settings`; `CACHE_LOCATION=memory` legt den Cache in Tests in den Speicher.
 - Neu fürs Gate: `python -m python_service_kit.policy` und die Liste verbotener Importe `database-rules.toml`.
