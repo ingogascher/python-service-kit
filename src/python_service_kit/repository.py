@@ -3,7 +3,7 @@
 Eines für ein Aggregate aus mehreren Tabellen oder nur zum Lesen gestaltet der Service frei, ohne sie.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from pydantic import BaseModel
@@ -58,6 +58,10 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
     def save(self, model: Model) -> None:
         """Legt das Modell an oder ersetzt das unter demselben Schlüssel."""
         self._store(model, lambda _: True)
+
+    def save_all(self, models: Iterable[Model]) -> None:
+        """Wie `save` für jedes, mit wenigen Abfragen."""
+        raise NotImplementedError
 
     def keep_newest(self, model: Model) -> bool:
         """Speichert das Modell, wenn unter seinem Schlüssel kein neueres steht; ob es gespeichert wurde.

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from python_service_kit.overview.__main__ import main
-from tests.overview_support import DATA_MODEL, charts, files, page, service
+from tests.overview_support import DATA_MODEL, charts, files, page, section, service
 from tests.support import result_of
 
 
@@ -39,3 +39,4 @@ def test_tc_049_004_given_two_migrations_when_generating_twice_then_the_model_is
     ]
     assert 'orders }o--|| customers : "customer_id"' in lines
     assert [line for line in lines if line.endswith("{")] == ["customers {", "orders {"]
+    assert "): `customers`, `orders` — " in section(page(root), "Datenbank")

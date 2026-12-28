@@ -31,8 +31,31 @@ class StoredNote(BaseModel):
     title: str | None = None
 
 
+class NumberedNoteRow(Base):
+    """Eine Notiz, deren Schlüssel die Datenbank vergibt."""
+
+    __tablename__ = "numbered_note"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    title: Mapped[str]
+
+
+class NumberedNote(BaseModel):
+    """Eine Notiz, ohne Schlüssel, solange sie nicht gespeichert ist."""
+
+    id: int | None = None
+    title: str
+
+
 class Notes(Repository[NoteRow, StoredNote, str]):
     """Alle Notizen."""
 
     table = NoteRow
     model = StoredNote
+
+
+class NumberedNotes(Repository[NumberedNoteRow, NumberedNote, int]):
+    """Alle Notizen, deren Schlüssel die Datenbank vergibt."""
+
+    table = NumberedNoteRow
+    model = NumberedNote
