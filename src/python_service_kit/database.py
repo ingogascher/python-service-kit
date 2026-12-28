@@ -81,6 +81,8 @@ def open_database(url: str, max_size: int = 10) -> Database:
 
     Vor jeder Ausgabe wird eine Verbindung gefragt. Antwortet sie nicht, ersetzt sie eine neue, und antwortet
     auch die nicht, scheitert die Anfrage mit einem Fehler aus `UNAVAILABLE`.
+
+    Der Text eines Fehlers nennt die Werte der Abfrage nicht: Er steht im Log.
     """
     # Über das Modul aufgerufen: So misst OpenTelemetry die Abfragen auch, wenn es später dazukommt.
     engine = sqlalchemy.create_engine(
@@ -89,6 +91,7 @@ def open_database(url: str, max_size: int = 10) -> Database:
         pool_size=max_size,
         max_overflow=0,
         pool_timeout=PING_TIMEOUT.total_seconds(),
+        hide_parameters=True,
     )
     event.listen(engine, "do_connect", _connect_in_time)
     event.listen(engine, "checkout", partial(_check, engine.dialect))
@@ -186,7 +189,7 @@ def migrate(url: str, directory: Path) -> list[str]:
         chain = read_chain(directory)
     except BrokenChain as error:
         raise MigrationFailed(str(error)) from error
-    engine = sqlalchemy.create_engine(url, poolclass=NullPool)
+    engine = sqlalchemy.create_engine(url, poolclass=NullPool, hide_parameters=True)
     event.listen(engine, "do_connect", _connect_in_time)
     begun: list[str] = []
 
