@@ -99,7 +99,6 @@ def open_database(url: str, max_size: int = 10) -> Database:
         pool_timeout=PING_TIMEOUT.total_seconds(),
         hide_parameters=True,
     )
-    _hide_values(engine)
     event.listen(engine, "do_connect", _connect_in_time)
     event.listen(engine, "checkout", partial(_check, engine.dialect))
     return Database(engine)
@@ -117,16 +116,15 @@ def answers(url: str) -> bool:
     return True
 
 
-def _hide_values(engine: Engine) -> None:
-    """Von jedem Fehlertext bleibt die erste Zeile: Welche Werte es waren, nennt die Datenbank darunter."""
+@event.listens_for(Engine, "handle_error")
+def _hide_values(context: ExceptionContext) -> None:
+    """Von jedem Fehlertext bleibt die erste Zeile: Welche Werte es waren, nennt die Datenbank darunter.
 
-    def shorten(context: ExceptionContext) -> None:
-        for error in (context.original_exception, context.sqlalchemy_exception):
-            if error is not None:
-                error.args = (str(error.args[0]).partition("\n")[0],) if error.args else ()
-
-    # Zuerst, vor OpenTelemetry: Es schreibt den Text des ursprünglichen Fehlers in den Trace.
-    event.listen(engine, "handle_error", shorten, insert=True)
+    Gilt für alle Engines des Prozesses: Nur so läuft es vor OpenTelemetry, das den Text in den Trace setzt.
+    """
+    for error in (context.original_exception, context.sqlalchemy_exception):
+        if error is not None and error.args:
+            error.args = (str(error.args[0]).partition("\n")[0],)
 
 
 @lru_cache
@@ -209,7 +207,6 @@ def migrate(url: str, directory: Path) -> list[str]:
     except BrokenChain as error:
         raise MigrationFailed(str(error)) from error
     engine = sqlalchemy.create_engine(url, poolclass=NullPool, hide_parameters=True)
-    _hide_values(engine)
     event.listen(engine, "do_connect", _connect_in_time)
     begun: list[str] = []
 

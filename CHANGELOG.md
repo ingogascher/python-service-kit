@@ -18,7 +18,7 @@ Kein Service hängt mehr an einer bestimmten Datenbank, und jedes Datenobjekt is
 **Umstieg von 0.7.0** (wer nur Token-Prüfung und FastAPI einbindet, prüft Punkt 5):
 
 1. Treiber selbst einbinden (`psycopg[binary]`), dazu `opentelemetry-instrumentation-sqlalchemy` statt `-psycopg`; `psycopg-pool` entfällt.
-   Die Zeitgrenzen des Treibers in `DATABASE_URL` eintragen (README, *Datenbank*).
+   Die Zeitgrenzen des Treibers in `DATABASE_URL` eintragen und die Datenbank knapp protokollieren lassen (README, *Datenbank*).
 2. `open_pool(url)` → `open_database(url)`; `pool.connection()` → `database.transaction()`; Abfragen in Repositories.
    `keep_newest(connection, …)` → `Notes(session).keep_newest(note)`; `unavailable=UNAVAILABLE`; `seed.connection` → `seed.session`.
 3. Migrationen neu als Python-Dateien von Alembic. Die Buchhaltung heißt `alembic_version`; eine bestehende Datenbank übernimmt `migrate` nicht,
