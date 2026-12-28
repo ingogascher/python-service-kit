@@ -201,7 +201,8 @@ with database.transaction() as session:  # am Ende bestätigt, bei einer Ausnahm
 `postgresql://…/shop?connect_timeout=4&tcp_user_timeout=10000&keepalives_idle=5&keepalives_interval=5&keepalives_count=2`.
 
 **Fehler nennen keine Werte,** weder im Log noch im Trace des Service: Von jeder Meldung der Datenbank bleibt die erste Zeile. PostgreSQL schreibt
-die Werte auch in sein eigenes Log; mit `-c log_error_verbosity=terse` im Befehl seines Containers nicht.
+die Werte auch in sein eigenes Log; mit `-c log_error_verbosity=terse` im Befehl seines Containers nicht. Ausnahme: Lässt sich ein Wert nicht umwandeln, steht er schon in der ersten
+Zeile. Was als Pydantic-Modell hineingeht, hat seinen Typ bereits.
 
 **Repositories.** Nur sie bauen Abfragen und kennen Tabellenklassen; heraus und hinein gehen Pydantic-Modelle. Das einer Entity erbt die
 gängigen Befehle, eines für ein Aggregate oder nur zum Lesen gestaltet der Service frei:
