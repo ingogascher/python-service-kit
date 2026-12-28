@@ -234,15 +234,17 @@ def new_route(root: Path) -> None:
 
 
 def changed_migration(root: Path) -> None:
-    replace_in(root / "migrations/0002_orders.sql", "timestamptz", "date")
+    replace_in(root / "migrations/0002_orders.py", "sa.DateTime(timezone=True)", "sa.Date()")
 
 
 def added_migration(root: Path) -> None:
-    (root / "migrations/0003_index.sql").write_text("CREATE INDEX ON orders (customer_id);\n")
+    (root / "migrations/0003_index.py").write_text(
+        'revision = "0003_index"\ndown_revision = "0002_orders"\n\n\ndef upgrade() -> None: ...\n'
+    )
 
 
 def removed_migration(root: Path) -> None:
-    (root / "migrations/0002_orders.sql").unlink()
+    (root / "migrations/0002_orders.py").unlink()
 
 
 def no_overview(root: Path) -> None:
@@ -263,14 +265,12 @@ CHANGES: dict[str, tuple[Callable[[Path], None], int, tuple[str, ...]]] = {
 @pytest.mark.parametrize(("change", "exit_code", "named"), CHANGES.values(), ids=CHANGES.keys())
 def test_tc_054_007_given_a_checked_in_overview_when_checking_then_only_a_stale_one_is_red(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     change: Callable[[Path], None],
     exit_code: int,
     named: tuple[str, ...],
 ) -> None:
     # given
-    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
     root = service("shop", tmp_path)
     setup_error = raised(lambda: generate_overview(root))
     if setup_error is None:

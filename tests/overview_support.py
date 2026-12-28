@@ -18,14 +18,20 @@ README = "docs/overview/README.md"
 DATA_MODEL = "docs/overview/datenmodell.md"
 ORDERS_ROUTE = "src/features/orders/route.py"
 
+
+def _table(name: str, **keys: str) -> Table:
+    """Eine Tabelle mit diesen Spalten und ihren Schlüsseln."""
+    return Table(name=name, columns=tuple(Column(name=c, type="Text", key=key) for c, key in keys.items()))
+
+
 # Das Schema des Standard-Service nach beiden Migrationen, wie es eine Datenbank nennt.
 SHOP_SCHEMA = ERDiagram(
     tables=(
-        Table("customers", (Column("id", "uuid", "PK"), Column("mail", "text", "UK"))),
-        Table("orders", (Column("id", "uuid", "PK"), Column("customer_id", "uuid", "FK"))),
-        Table("schema_migrations", (Column("name", "text", "PK"),)),
+        _table("customers", id="PK", mail="UK"),
+        _table("orders", id="PK", customer_id="FK"),
+        _table("alembic_version", version_num="PK"),
     ),
-    relations=(Relation("orders", "customers", "customer_id"),),
+    relations=(Relation(source="orders", target="customers", label="customer_id"),),
 )
 
 CHART_NODE = re.compile(r'^\s*(\w+)\[\(?"([^"]*)"\)?\]$', re.MULTILINE)

@@ -1,7 +1,8 @@
 """Das Modell eines Python-Service, das die Seiten der Übersicht zeigen."""
 
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from python_service_kit.overview.contract import Event, route_descriptions, service_events
 from python_service_kit.overview.datamodel import Migrations, find_migrations
@@ -11,16 +12,14 @@ from python_service_kit.overview.slices import ServiceParts, Slice, read_slices
 from python_service_kit.overview.testrefs import TestReference, find_tests
 
 
-@dataclass(frozen=True)
-class DescribedRoute:
+class DescribedRoute(BaseModel, frozen=True):
     """Ein Weg mit der Beschreibung aus dem Vertrag; None, wenn der Vertrag ihn nicht kennt."""
 
     route: Route
     description: str | None
 
 
-@dataclass(frozen=True)
-class Service:
+class Service(BaseModel, frozen=True):
     """Alles, was die Übersicht eines Service zeigt."""
 
     name: str
@@ -49,7 +48,10 @@ def read_service(root: Path) -> Service:
         name=project.name,
         purpose=project.description,
         slices=read_slices(source_root, parts),
-        routes=tuple(DescribedRoute(r, descriptions.get((r.method, r.path))) for r in parts.routes),
+        routes=tuple(
+            DescribedRoute(route=route, description=descriptions.get((route.method, route.path)))
+            for route in parts.routes
+        ),
         events=tuple(parts.events),
         migrations=migrations,
         bookkeeping=project.bookkeeping,

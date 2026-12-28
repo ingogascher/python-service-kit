@@ -2,11 +2,11 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import BaseModel
 
 from python_service_kit.overview.errors import OverviewError
 
@@ -14,8 +14,7 @@ CONTRACTS = Path("schemas/schemas")
 OPERATIONS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 
 
-@dataclass(frozen=True)
-class Field:
+class Field(BaseModel, frozen=True):
     """Ein Feld eines Events."""
 
     name: str
@@ -23,8 +22,7 @@ class Field:
     is_required: bool
 
 
-@dataclass(frozen=True)
-class Event:
+class Event(BaseModel, frozen=True):
     """Ein Event, das der Service sendet oder empfängt; `fields` ist None ohne Schema im Vertrag."""
 
     name: str
@@ -54,9 +52,9 @@ def service_events(root: Path, service: str) -> list[Event]:
     events = []
     for name, entry in sorted((registry.get("events") or {}).items()):
         if entry.get("publisher") == service:
-            events.append(Event(name, True, _fields(root, name)))
+            events.append(Event(name=name, is_sent=True, fields=_fields(root, name)))
         if service in (entry.get("consumers") or []):
-            events.append(Event(name, False, _fields(root, name)))
+            events.append(Event(name=name, is_sent=False, fields=_fields(root, name)))
     return events
 
 
@@ -67,7 +65,7 @@ def _fields(root: Path, event: str) -> tuple[Field, ...] | None:
         return None
     required = schema.get("required", [])
     return tuple(
-        Field(name, _type_text(prop), name in required)
+        Field(name=name, type=_type_text(prop), is_required=name in required)
         for name, prop in sorted(schema.get("properties", {}).items())
     )
 

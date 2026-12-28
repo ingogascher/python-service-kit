@@ -2,7 +2,6 @@
 
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
 from datetime import timedelta
 from threading import Event as Flag
 from threading import Thread
@@ -10,6 +9,7 @@ from threading import Thread
 import pika
 from pika.adapters.utils.connection_workflow import AMQPConnectorException
 from pika.exceptions import AMQPConnectionError, AMQPError
+from pydantic import BaseModel, Field
 
 from python_service_kit.messaging.events import RetryPlan
 from python_service_kit.settings import Settings
@@ -19,16 +19,16 @@ _HEARTBEAT_SECONDS = 10
 _ANSWER_SECONDS = 10
 _CONNECT_SECONDS = 5
 _STOP_SECONDS = 15
+_RETRY_INTERVAL = timedelta(seconds=5)
 
 
-@dataclass(frozen=True)
-class RabbitConfig:
+class RabbitConfig(BaseModel, frozen=True, hide_input_in_errors=True):
     """Womit sich ein Service bei RabbitMQ anmeldet; `user` ist auch sein Name in der Registry der Events."""
 
     url: str
     user: str
-    password: str = field(repr=False)
-    retry_interval: timedelta = timedelta(seconds=5)
+    password: str = Field(repr=False)
+    retry_interval: timedelta = _RETRY_INTERVAL
     prefetch: int = 10
     retry: RetryPlan = RetryPlan()
 
@@ -41,7 +41,7 @@ class RabbitConfig:
             url=settings.address("RABBITMQ_URL", "amqp", "amqps"),
             user=settings.text("RABBITMQ_USER"),
             password=settings.text("RABBITMQ_PASSWORD"),
-            retry_interval=settings.duration("RABBITMQ_RETRY_INTERVAL", cls.retry_interval),
+            retry_interval=settings.duration("RABBITMQ_RETRY_INTERVAL", _RETRY_INTERVAL),
         )
 
 

@@ -1,4 +1,4 @@
-"""Der Beispiel-Service der Tests: Notizen mit JSON:API, PostgreSQL und Events, gebaut nur aus dem Kit.
+"""Der Beispiel-Service der Tests: Notizen mit JSON:API, Datenbank und Events, gebaut nur aus dem Kit.
 
 `python -m tests.notes_service` startet ihn als eigenen Prozess.
 """
@@ -11,24 +11,23 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-import psycopg
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
-from psycopg_pool import PoolTimeout
 from pydantic import AwareDatetime, BaseModel
 
 from python_service_kit import jsonapi, logs
-from python_service_kit.database import answers, open_pool
+from python_service_kit.database import UNAVAILABLE, answers, open_database
 from python_service_kit.health import health_router
 from python_service_kit.messaging import outbox
 from python_service_kit.messaging.connection import RabbitConfig
 from python_service_kit.messaging.events import new_event
 from python_service_kit.settings import Settings
+from tests.notes_store import Notes, StoredNote
 
 MIGRATIONS = Path(__file__).parent / "testdata" / "notes" / "migrations"
 CHANGED = "note.changed.v1"
-NOTES = "notes"
+TYPE = "notes"
 
 
 class Note(BaseModel):
@@ -53,37 +52,37 @@ def create_app(env: Mapping[str, str]) -> FastAPI:
     url = settings.text("DATABASE_URL")
     config = RabbitConfig.from_settings(settings)
     settings.check()
-    pool = open_pool(url)
-    sender = outbox.OutboxSender(pool, config)
+    database = open_database(url)
+    sender = outbox.OutboxSender(database, config)
 
     @asynccontextmanager
     async def running(_: FastAPI) -> AsyncIterator[None]:
         sender.start()
         yield
         sender.stop()
-        pool.close()
+        database.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=running)
-    jsonapi.install(app, unavailable=(psycopg.OperationalError, PoolTimeout))
+    jsonapi.install(app, unavailable=UNAVAILABLE)
     app.include_router(health_router(lambda: answers(url)))
 
     @app.get("/notes")
     def list_notes() -> JSONResponse:
-        with pool.connection() as connection:
-            rows = connection.execute("SELECT id, title FROM note ORDER BY id").fetchall()
+        with database.transaction() as session:
+            notes = Notes(session).get_all()
         return jsonapi.document(
-            jsonapi.Resource(type=NOTES, id=id, attributes=Note(title=title)) for id, title in rows
+            jsonapi.Resource(type=TYPE, id=note.id, attributes=Note(title=note.title or "")) for note in notes
         )
 
     @app.post("/notes")
     def write_note(document: jsonapi.RequestDocument[Note]) -> JSONResponse:
         note, note_id, now = document.data.attributes, str(uuid4()), datetime.now(UTC)
-        with pool.connection() as connection:
-            connection.execute("INSERT INTO note VALUES (%s, %s, %s)", (note_id, now, note.title))
+        with database.transaction() as session:
+            Notes(session).save(StoredNote(id=note_id, version=now, title=note.title))
             changed = NoteChanged(note_id=note_id, version=now, state="active", note=note)
-            outbox.add(connection, new_event(CHANGED, changed))
+            outbox.add(session, new_event(CHANGED, changed))
         sender.wake()
-        return jsonapi.document(jsonapi.Resource(type=NOTES, id=note_id, attributes=note), 201)
+        return jsonapi.document(jsonapi.Resource(type=TYPE, id=note_id, attributes=note), 201)
 
     @app.get("/broken")
     def broken() -> JSONResponse:

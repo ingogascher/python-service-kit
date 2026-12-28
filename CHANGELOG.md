@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.0 — 2026-12-28
+
+Kein Service hängt mehr an einer bestimmten Datenbank, und jedes Datenobjekt ist ein Pydantic-Modell.
+
+- `[database]` arbeitet mit SQLAlchemy und Alembic statt mit psycopg. Neu: `open_database`, `UtcDateTime`, `UNAVAILABLE`, die Basisklasse
+  `Repository` (`repository`) und `empty_database` für Tests (`testing`).
+- `migrate` wendet Migrationen von Alembic in der Reihenfolge ihrer Kette an, statt `*.sql` nach Nummer.
+- `[cache]`: `CacheConfig.from_settings`; `CACHE_LOCATION=memory` legt den Cache in Tests in den Speicher.
+- Neu fürs Gate: `python -m python_service_kit.policy` und die Liste verbotener Importe `database-rules.toml`.
+- `[overview]` liest das Datenmodell ohne PostgreSQL und nennt die allgemeinen Typen (`Uuid`, `Text`, `DateTime`).
+- Pydantic gehört zum Grundpaket.
+
+**Umstieg von 0.7.0** (wer nur Token-Prüfung und FastAPI einbindet, prüft Punkt 5):
+
+1. Treiber selbst einbinden (`psycopg[binary]`), dazu `opentelemetry-instrumentation-sqlalchemy` statt `-psycopg`; `psycopg-pool` entfällt.
+   Die Zeitgrenzen des Treibers in `DATABASE_URL` eintragen (README, *Datenbank*).
+2. `open_pool(url)` → `open_database(url)`; `pool.connection()` → `database.transaction()`; Abfragen in Repositories.
+   `keep_newest(connection, …)` → `Notes(session).keep_newest(note)`; `unavailable=UNAVAILABLE`; `seed.connection` → `seed.session`.
+3. Migrationen neu als Python-Dateien von Alembic. Die Buchhaltung heißt `alembic_version`; eine bestehende Datenbank übernimmt `migrate` nicht,
+   ihre Daten ziehen in eine neue um.
+4. Outbox: `add(session, event)`, `OutboxSender(database, config)`; die Migration legt zusätzlich `event_outbox_sender` mit einer Zeile an.
+5. Alle Datenobjekte des Kits nehmen nur benannte Angaben: `Fresh(content=…, lifetime=…)`, `CacheConfig(url=…, …)`, `Event`, `Delivery`,
+   `RabbitConfig`, `RetryPlan`, `User`, `Sample`. Geändert kopiert `model_copy(update=…)` statt `dataclasses.replace`. `JwksSource(url)` bleibt.
+6. Übersicht: `TEST_DATABASE_URL` entfällt; ohne Migrationen von Alembic zeigt sie „keine Datenbank“. Danach `make docs`.
+
 ## 0.7.0 — 2026-12-28
 
 - `[cache]`: merkt sich Antworten fremder Quellen in Redis, höchstens eine Woche. Fragen mehrere zugleich dasselbe, geht nur eine Anfrage

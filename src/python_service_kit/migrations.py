@@ -1,10 +1,46 @@
-"""Reihenfolge der Migrationen: dieselbe beim Anwenden (`database`) und in der Übersicht (`overview`)."""
+"""Die Kette der Migrationen: dieselbe beim Anwenden (`database`) und in der Übersicht (`overview`)."""
 
-import re
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
+from alembic.runtime.migration import RevisionStep
+from alembic.script import ScriptDirectory
+from alembic.util import CommandError
 
-def by_number(path: Path) -> tuple[float, str]:
-    """Die Nummer am Anfang des Namens, dann der Name; eine Datei ohne Nummer kommt zuletzt."""
-    digits = re.match(r"\d+", path.name)
-    return (int(digits[0]) if digits else float("inf")), path.name
+
+class BrokenChain(Exception):
+    """Die Kette ist nicht eindeutig oder nicht lesbar."""
+
+
+class Chain:
+    """Migrationen in ihrer Reihenfolge: Jede nennt ihre Vorgängerin."""
+
+    def __init__(self, scripts: ScriptDirectory) -> None:
+        self._scripts = scripts
+
+    def files(self) -> list[Path]:
+        """Ihre Dateien, die erste zuerst."""
+        return [Path(revision.path) for revision in self._scripts.walk_revisions()][::-1]
+
+    def steps_after(self, applied: Sequence[str]) -> list[RevisionStep]:
+        """Was nach diesen, schon angewandten noch kommt."""
+        with _named():
+            # Der Weg, den auch `alembic upgrade head` geht.
+            return self._scripts._upgrade_revs("head", applied)  # type: ignore[arg-type]
+
+
+def read_chain(directory: Path) -> Chain:
+    """Liest die Migrationen des Verzeichnisses; wirft `BrokenChain`, wenn sie keine Kette sind."""
+    with _named():
+        scripts = ScriptDirectory(str(directory), version_locations=[str(directory)])
+        scripts.get_current_head()  # wirft bei zwei Enden
+    return Chain(scripts)
+
+
+@contextmanager
+def _named() -> Iterator[None]:
+    try:
+        yield
+    except CommandError as error:
+        raise BrokenChain(f"migrations: {error}") from error

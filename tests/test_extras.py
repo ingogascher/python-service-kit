@@ -9,14 +9,20 @@ from packaging.requirements import Requirement
 
 # Je Zusatz: was ein Service lädt, seine Pakete und die Module, unter denen sie laden.
 PARTS: dict[str, tuple[str, dict[str, str]]] = {
-    "": ("python_service_kit.auth", {}),
+    "": ("python_service_kit.auth", {"pydantic": "pydantic"}),
     "logs": ("python_service_kit.logs", {"opentelemetry-api": "opentelemetry"}),
     "messaging": (
         "python_service_kit.messaging.receiver",
         {"opentelemetry-api": "opentelemetry", "pika": "pika", "pydantic": "pydantic"},
     ),
-    "cache": ("python_service_kit.cache", {"opentelemetry-api": "opentelemetry", "redis": "redis"}),
-    "database": ("python_service_kit.seeding", {"psycopg": "psycopg", "psycopg-pool": "psycopg_pool"}),
+    "cache": (
+        "python_service_kit.cache",
+        {"opentelemetry-api": "opentelemetry", "redis": "redis", "pydantic": "pydantic"},
+    ),
+    "database": (
+        "python_service_kit.repository, python_service_kit.seeding",
+        {"sqlalchemy": "sqlalchemy", "alembic": "alembic", "pydantic": "pydantic"},
+    ),
 }
 BASE = {"pyjwt", "pydantic"}
 OTHERS = {"fastapi": "fastapi", "jsonschema": "jsonschema"}

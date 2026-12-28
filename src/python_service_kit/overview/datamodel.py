@@ -1,21 +1,21 @@
 """Die Migrationen eines Service und das Datenmodell, das nach ihnen besteht."""
 
+import ast
 import hashlib
-import re
-from dataclasses import dataclass
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
-from python_service_kit.migrations import by_number
+from pydantic import BaseModel
+
+from python_service_kit.migrations import BrokenChain, read_chain
+from python_service_kit.overview.code import parse
+from python_service_kit.overview.errors import OverviewError
 from python_service_kit.overview.project import files
 
-TABLE_STATEMENT = re.compile(
-    r'\b(CREATE|DROP)\s+TABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:\w+\.)?"?(\w+)"?', re.IGNORECASE
-)
 
-
-@dataclass(frozen=True)
-class Migrations:
-    """Die `.sql`-Dateien der Verzeichnisse namens `migrations`, in der Reihenfolge ihrer Nummer."""
+class Migrations(BaseModel, frozen=True):
+    """Die Migrationen von Alembic aus dem Verzeichnis namens `migrations`, in der Reihenfolge ihrer Kette."""
 
     root: Path
     files: tuple[Path, ...]
@@ -38,15 +38,37 @@ class Migrations:
         """Die Tabellen, die sie anlegen und nicht wieder entfernen, nach Namen."""
         found: set[str] = set()
         for file in self.files:
-            for action, table in TABLE_STATEMENT.findall(file.read_text(encoding="utf-8")):
-                if action.upper() == "CREATE":
-                    found.add(table)
-                else:
-                    found.discard(table)
+            for action, tables in _table_changes(file):
+                found = found | tables if action == "create_table" else found - tables
         return sorted(found)
 
 
 def find_migrations(root: Path) -> Migrations:
     """Die Migrationen des Service unter `root`; keine, wenn er keine Datenbank hat."""
-    found = (file for file in files(root, "*.sql") if file.parent.name == "migrations")
-    return Migrations(root, tuple(sorted(found, key=by_number)))
+    # Das Lesen lädt sie; dabei soll kein Bytecode im Repo entstehen.
+    sys.dont_write_bytecode = True
+    directories = {file.parent for file in files(root, "*.py") if file.parent.name == "migrations"}
+    if not directories:
+        return Migrations(root=root, files=())
+    if len(directories) > 1:
+        raise OverviewError(
+            f"datenmodell: mehrere Verzeichnisse mit Migrationen: {sorted(map(str, directories))}"
+        )
+    try:
+        return Migrations(root=root, files=tuple(read_chain(directories.pop()).files()))
+    except BrokenChain as error:
+        raise OverviewError(f"datenmodell: {error}") from error
+
+
+def _table_changes(migration: Path) -> Iterator[tuple[str, set[str]]]:
+    """Jedes `op.create_table("…")` und `op.drop_table("…")` in `upgrade`, der Reihe nach."""
+    _, tree = parse(migration)
+    upgrade = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "upgrade"]
+    calls = [node for function in upgrade for node in ast.walk(function) if isinstance(node, ast.Call)]
+    for call in sorted(calls, key=lambda call: call.lineno):
+        match call:
+            case ast.Call(
+                func=ast.Attribute(attr="create_table" | "drop_table" as action),
+                args=[ast.Constant(value=str(table)), *_],
+            ):
+                yield action, {table}

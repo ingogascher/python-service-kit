@@ -3,8 +3,9 @@
 import ast
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from python_service_kit.overview.code import (
     DataObject,
@@ -21,14 +22,18 @@ from python_service_kit.overview.routes import Route
 KIT = "python_service_kit"
 KIT_GROUP = "Bausteine des Kits"
 # Die Module eines Bausteins unter seinem Namen in der README des Kits; ein anderes Modul heißt wie es selbst.
-KIT_BLOCKS = {"auth": "Token-Prüfung", "fastapi": "Token-Prüfung", "jwks": "Token-Prüfung"}
+KIT_BLOCKS = {
+    "auth": "Token-Prüfung",
+    "fastapi": "Token-Prüfung",
+    "jwks": "Token-Prüfung",
+    "repository": "database",
+}
 DATABASE_DRIVERS = frozenset({"asyncpg", "psycopg", "psycopg2", "sqlalchemy", "sqlmodel"})
-DATABASE = Target("Datenbank", is_database=True)
-BROKER = Target("Broker")
+DATABASE = Target(label="Datenbank", is_database=True)
+BROKER = Target(label="Broker")
 
 
-@dataclass(frozen=True)
-class Slice:
+class Slice(BaseModel, frozen=True):
     """Ein Paket unter `features/`; `sentence` ist leer, wenn sein Docstring fehlt."""
 
     name: str
@@ -40,8 +45,7 @@ class Slice:
     data: tuple[DataObject, ...]
 
 
-@dataclass(frozen=True)
-class ServiceParts:
+class ServiceParts(BaseModel, frozen=True):
     """Was der ganze Service hat und sich auf seine Slices verteilt."""
 
     routes: Sequence[Route]
@@ -115,7 +119,7 @@ def _targets(modules: Iterable[Module], *, has_events: bool) -> tuple[Target, ..
     return (
         *([DATABASE] if uses_database else []),
         *([BROKER] if has_events else []),
-        *(Target(block, group=KIT_GROUP) for block in _kit_blocks(imported)),
+        *(Target(label=block, group=KIT_GROUP) for block in _kit_blocks(imported)),
     )
 
 

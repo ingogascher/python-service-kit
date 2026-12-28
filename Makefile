@@ -5,8 +5,8 @@
 #   cs-fast    = alles aus cs außer der Typprüfung — die schnelle Prüfung zwischendurch, nie ein Gate-Schritt
 #
 # Jeder uv- und python-Aufruf und jede Prüfung läuft im Dev-Container (`dev-up`), nie mit lokalem Python. Vorbild:
-# user-data-service in my-entertainment, verkleinert auf eine Bibliothek — kein Laufzeit-Image;
-# Wegwerf-PostgreSQL neben dem Dev-Container und Wegwerf-RabbitMQ je Lauf nur für `test-integration`.
+# user-data-service in my-entertainment, verkleinert auf eine Bibliothek — kein Laufzeit-Image; Wegwerf-Container
+# (PostgreSQL, RabbitMQ, Redis) je Lauf nur für `test-integration`.
 
 # Alle Namen tragen die Kennung dieses Clones (Pfad des Verzeichnisses): zwei Clones teilen keinen Container, kein
 # Image, kein Netz und keinen Builder; der Paket-Cache bleibt je Kit geteilt. Werte von der Befehlszeile gehen vor.
@@ -76,7 +76,7 @@ quality-ci: export GATE_CI := 1
 quality-ci: cs audit tests ## Dasselbe Gate, wie es die CI fährt (outdated nur Warnung)
 
 # Ohne die Typprüfung (mypy) und ohne Tests.
-cs-fast: test-namen lint complexity duplication architecture ## Schnelle Prüfung ohne Typprüfung und Tests
+cs-fast: test-namen lint complexity duplication architecture policy ## Schnelle Prüfung ohne Typprüfung und Tests
 
 cs: lint typecheck complexity dead-code duplication architecture policy ## Statische Prüfung
 
@@ -105,8 +105,8 @@ duplication: dev-ensure ## pylints Prüfung auf doppelten Code
 architecture:
 	$(call entfaellt,dass jeder Teil ohne die Pakete der anderen lädt prüfen tests/test_dependencies.py und tests/test_extras.py)
 
-policy:
-	$(call entfaellt,keine eigene Regel)
+policy: dev-ensure ## Kein SQL als Text, keine Ausnahme ohne Grund (python_service_kit.policy)
+	$(DEV_EXEC) python -m python_service_kit.policy src tests
 
 audit: deps-audit secrets outdated ## Abhängigkeiten und Geheimnisse
 
@@ -134,15 +134,19 @@ tests: test-namen test-unit test-integration test-contract test-e2e coverage ## 
 test-namen: ## Namen je Clone (tests/clone-namen.sh, auf dem Host, ohne Container)
 	@bash tests/clone-namen.sh
 
-test-unit: dev-ensure ## pytest ohne Datenbank, RabbitMQ und Redis (beginnt die Abdeckung)
-	$(DEV_EXEC) pytest -m "not database and not postgres and not broker and not cache" --cov --cov-report= --cov-fail-under=0
+test-unit: dev-ensure ## pytest mit SQLite und Cache im Speicher, ohne weitere Container (beginnt die Abdeckung)
+	$(DEV_EXEC) pytest -m "not postgres and not broker and not cache" --cov --cov-report= --cov-fail-under=0 $(TESTS)
 
-# RabbitMQ entsteht je Lauf neu, mit Warteschlangen, Benutzern und Rechten wie im Stack und zufälligen Passwörtern; danach
-# geht es wieder weg, auch wenn die Tests scheitern: Es zählt deren Exit-Code. TESTS wählt einzelne (`TESTS='-k 003_014'`).
+# Die Container entstehen je Lauf neu, RabbitMQ mit Warteschlangen, Benutzern und Rechten wie im Stack, alle mit zufälligen
+# Passwörtern; danach gehen sie wieder weg, auch wenn die Tests scheitern: Es zählt deren Exit-Code. Das PostgreSQL hält
+# seine Daten im tmpfs (zählt zum Speicherlimit). TESTS wählt einzelne (`TESTS='-k 003_014'`), auch bei test-unit.
 test-integration: dev-ensure rabbitmq-setup-image ## pytest gegen Wegwerf-PostgreSQL, -RabbitMQ und -Redis (ergänzt die Abdeckung)
 	@admin=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); service=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); \
-	docker rm -fv $(BROKER) $(CACHE) >/dev/null 2>&1; \
-	docker run -d --name $(CACHE) $(LABEL_DEV) --memory=$(CACHE_MEMORY) --network $(TEST_NETWORK) $(CACHE_IMAGE) \
+	docker rm -fv $(BROKER) $(CACHE) $(TEST_DB) >/dev/null 2>&1; \
+	docker run -d --name $(TEST_DB) $(LABEL_DEV) --memory=$(TEST_DB_MEMORY) --network $(TEST_NETWORK) \
+		--security-opt no-new-privileges --tmpfs /var/lib/postgresql/data \
+		-e POSTGRES_USER=test -e POSTGRES_PASSWORD=$$service -e POSTGRES_DB=test $(TEST_DB_IMAGE) >/dev/null \
+	&& docker run -d --name $(CACHE) $(LABEL_DEV) --memory=$(CACHE_MEMORY) --network $(TEST_NETWORK) $(CACHE_IMAGE) \
 		redis-server --save "" --requirepass $$service --user notes-service on ">$$service" "~notes-service:*" +get +set >/dev/null \
 	&& docker run -d --name $(BROKER) $(LABEL_DEV) --memory=$(BROKER_MEMORY) --network $(TEST_NETWORK) \
 		-e RABBITMQ_DEFAULT_USER=admin -e RABBITMQ_DEFAULT_PASS=$$admin $(BROKER_IMAGE) >/dev/null \
@@ -153,11 +157,14 @@ test-integration: dev-ensure rabbitmq-setup-image ## pytest gegen Wegwerf-Postgr
 		-e NOTES_SERVICE_RABBITMQ_PASSWORD=$$service -e READER_SERVICE_RABBITMQ_PASSWORD=$$service \
 		-e OTEL_SERVICE_NAME=rabbitmq-setup -e OTEL_TRACES_EXPORTER=none \
 		-e OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=test $(SETUP_IMAGE) \
-	&& docker exec -e TEST_RABBITMQ_URL=amqp://$(BROKER):5672/ -e TEST_RABBITMQ_PASSWORD=$$service \
+	&& for _ in $$(seq 60); do \
+		docker exec $(TEST_DB) pg_isready -h 127.0.0.1 -U test -d test -q && break; sleep 1; done \
+	&& docker exec -e TEST_DATABASE_URL=postgresql://test:$$service@$(TEST_DB):5432/test \
+		-e TEST_RABBITMQ_URL=amqp://$(BROKER):5672/ -e TEST_RABBITMQ_PASSWORD=$$service \
 		-e TEST_RABBITMQ_MANAGEMENT_URL=http://$(BROKER):15672 -e TEST_RABBITMQ_ADMIN_PASSWORD=$$admin \
 		-e TEST_CACHE_URL=redis://$(CACHE):6379 -e TEST_CACHE_PASSWORD=$$service $(DEV_CONTAINER) \
-		pytest -m "database or postgres or broker or cache" --cov --cov-append --cov-report= --cov-fail-under=0 $(TESTS); \
-	status=$$?; docker rm -fv $(BROKER) $(CACHE) >/dev/null 2>&1; exit $$status
+		pytest -m "postgres or broker or cache" --cov --cov-append --cov-report= --cov-fail-under=0 $(TESTS); \
+	status=$$?; docker rm -fv $(BROKER) $(CACHE) $(TEST_DB) >/dev/null 2>&1; exit $$status
 
 # Einmal aus dem Tag von go-service-kit gebaut (ohne Cache, räumt auf wie jeder Build), danach wiederverwendet.
 rabbitmq-setup-image: ## Image von rabbitmq-setup (go-service-kit) für die Tests bauen, wenn es fehlt
@@ -189,29 +196,21 @@ update: ## Alle Abhängigkeiten in uv.lock auf die neuesten erlaubten Versionen 
 # --- Dev-Container ------------------------------------------------------------------------------
 # Läuft als Benutzer des Hosts; .venv/ liegt im Arbeitsbaum (Bind-Mount), uvs Cache in einem benannten Volume.
 
-dev-ensure: ## Dev-Container und Wegwerf-PostgreSQL (neu) starten, wenn eines fehlt oder das Image veraltet ist
+dev-ensure: ## Dev-Container (neu) starten, wenn er fehlt oder das Image veraltet ist
 	@docker ps --filter name=^/$(DEV_CONTAINER)$$ --filter label=dev-umgebung.eingaben=$(DEV_INPUTS_HASH) \
 		--format '{{.Names}}' | grep -q . \
-		&& docker ps --filter name=^/$(TEST_DB)$$ --format '{{.Names}}' | grep -q . \
 		|| $(MAKE) dev-up
 
-# Das Wegwerf-PostgreSQL hält seine Daten im tmpfs (zählt zum Speicherlimit): kein Volume bleibt liegen.
-dev-up: ## Dev-Container bauen, mit Wegwerf-PostgreSQL (neu) starten, Abhängigkeiten aus uv.lock installieren
+dev-up: ## Dev-Container bauen, (neu) starten, Abhängigkeiten aus uv.lock installieren
 	$(ENSURE_BUILDER); $(FREE_BUILD_CACHE); $(BUILD) $(LABEL_DEV) $(LABEL_DEV_INPUTS) -t $(DEV_IMAGE) .; \
 		status=$$?; $(FREE_BUILD_CACHE); exit $$status
 	-docker rm -fv $(DEV_CONTAINER) $(TEST_DB) 2>/dev/null
 	-docker network create $(LABEL_DEV) $(TEST_NETWORK) 2>/dev/null
 	docker volume create $(LABEL_DEV) $(UV_VOLUME) >/dev/null
-	docker run -d --name $(TEST_DB) --network $(TEST_NETWORK) --memory=$(TEST_DB_MEMORY) \
-		--security-opt no-new-privileges $(LABEL_DEV) --tmpfs /var/lib/postgresql/data \
-		-e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=test $(TEST_DB_IMAGE)
 	docker run -d --name $(DEV_CONTAINER) --network $(TEST_NETWORK) --memory=$(DEV_MEMORY) \
 		--security-opt no-new-privileges $(LABEL_DEV) \
 		--user "$$(id -u):$$(id -g)" -e HOME=/tmp -v $(UV_VOLUME):/uv-cache \
-		-e TEST_DATABASE_URL=postgresql://test:test@$(TEST_DB):5432/test \
 		$(GIT_MOUNT) -v "$(CURDIR)":/app -w /app $(DEV_IMAGE) sleep infinity
-	@i=0; until docker exec $(TEST_DB) pg_isready -h 127.0.0.1 -U test -d test -q; do \
-		i=$$((i + 1)); [ $$i -lt 60 ] || { echo "Wegwerf-PostgreSQL nicht bereit" >&2; exit 1; }; sleep 1; done
 	@before='$(DEV_IMAGE_BEFORE)'; now=$$(docker image inspect -f '{{.Id}}' $(DEV_IMAGE)); \
 		if [ -n "$$before" ] && [ "$$before" != "$$now" ]; then \
 			docker rmi "$$before" >/dev/null && echo "vorheriges Dev-Image $$before entfernt" \

@@ -1,7 +1,7 @@
 """Numbers several slices show."""
 
-from shared.database import execute
+from shared.database import Customers
 
 
 def customers_of_today() -> list[str]:
-    return execute("SELECT count(*) FROM customers", "")
+    return [str(Customers().count())]

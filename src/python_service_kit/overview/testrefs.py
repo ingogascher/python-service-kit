@@ -3,8 +3,9 @@
 import ast
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from python_service_kit.overview.code import FUNCTIONS, parse
 from python_service_kit.overview.project import files
@@ -13,8 +14,7 @@ REFERENCE = re.compile(r"\b(\d{3}) TC-(\d{3,})\b")
 REFERENCE_IN_NAME = re.compile(r"(?:^|_)tc_(\d{3})_(\d{3,})(?:_|$)")
 
 
-@dataclass(frozen=True, order=True)
-class TestReference:
+class TestReference(BaseModel, frozen=True):
     """Ein Testverweis („054 TC-003“) und wo sein Test steht."""
 
     reference: str
@@ -30,8 +30,11 @@ def find_tests(root: Path) -> list[TestReference]:
         for node in ast.walk(tree):
             if isinstance(node, FUNCTIONS) and node.name.startswith("test"):
                 place = file.relative_to(root).as_posix()
-                found |= {TestReference(ref, place, node.lineno) for ref in _references(node, text)}
-    return sorted(found)
+                found |= {
+                    TestReference(reference=ref, file=place, line=node.lineno)
+                    for ref in _references(node, text)
+                }
+    return sorted(found, key=lambda test: (test.reference, test.file, test.line))
 
 
 def _references(node: ast.FunctionDef | ast.AsyncFunctionDef, text: str) -> Iterator[str]:

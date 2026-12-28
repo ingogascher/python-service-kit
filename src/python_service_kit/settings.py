@@ -10,6 +10,21 @@ _DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
 _SECONDS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
 
 
+TEST = "test"
+
+
+def environments(env: Mapping[str, str]) -> set[str]:
+    """Jede Umgebung, die `DEPLOYMENT_ENVIRONMENT_NAME` und `OTEL_RESOURCE_ATTRIBUTES` nennen: genau eine,
+    außer sie widersprechen sich. Fehlt die erste Angabe, ist die leere dabei.
+    """
+    named = {env.get("DEPLOYMENT_ENVIRONMENT_NAME", "")}
+    for pair in env.get("OTEL_RESOURCE_ATTRIBUTES", "").split(","):
+        key, _, value = pair.partition("=")
+        if key.strip() == "deployment.environment.name":
+            named.add(value.strip())
+    return named
+
+
 class InvalidSettings(Exception):
     """Einstellungen fehlen oder sind ungültig; die Meldung nennt jede Variable, nie ihren Wert."""
 
@@ -33,9 +48,11 @@ class Settings:
             self._problems.append(f"{name} (missing)")
         return default or ""
 
-    def matching(self, name: str, pattern: str, want: str) -> str:
-        """Ein nötiger Wert, der ganz auf den Ausdruck passt; `want` sagt in der Meldung, was erlaubt ist."""
-        value = self.text(name)
+    def matching(self, name: str, pattern: str, want: str, default: str | None = None) -> str:
+        """Ein Wert, der ganz auf den Ausdruck passt; `want` sagt in der Meldung, was erlaubt ist. Ohne
+        Vorgabe ist er nötig.
+        """
+        value = self.text(name, default)
         if value and not re.fullmatch(pattern, value):
             self._problems.append(f"{name} (want {want})")
         return value
@@ -59,6 +76,11 @@ class Settings:
         if value and not _is_plain_address(value, schemes):
             self._problems.append(f"{name} (want {schemes[0]}://host… without user, password and query)")
         return value
+
+    def only_in_test(self, name: str) -> None:
+        """Merkt sich einen Fehler, wenn die Umgebung nicht `test` ist: Diese Einstellung gilt nur dort."""
+        if environments(self._env) != {TEST}:
+            self._problems.append(f"{name} (only in the environment {TEST})")
 
     @property
     def valid(self) -> bool:

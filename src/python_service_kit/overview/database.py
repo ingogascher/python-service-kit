@@ -1,78 +1,63 @@
-"""Liest das Schema nach allen Migrationen aus einer frischen Datenbank eines Wegwerf-PostgreSQL."""
+"""Liest das Schema nach allen Migrationen aus einer Wegwerf-Datenbank, einer SQLite-Datei."""
 
-from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
-from uuid import uuid4
+from tempfile import TemporaryDirectory
+from typing import Any
 
-import psycopg
-from psycopg import sql
+from sqlalchemy import CHAR, Inspector, NullPool, create_engine, inspect
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.types import TypeEngine
 
+from python_service_kit.database import MigrationFailed, migrate
 from python_service_kit.overview.errors import OverviewError
 from python_service_kit.overview.mermaid import Column, ERDiagram, Relation, Table
 
-type Connection = psycopg.Connection[tuple[str, ...]]
-
-# Tabellen in public heißen ohne ihr Schema. contype: p Primärschlüssel, f Fremdschlüssel, u eindeutig.
-COLUMNS = """
-SELECT CASE n.nspname WHEN 'public' THEN '' ELSE n.nspname || '.' END || c.relname, a.attname,
-       pg_catalog.format_type(a.atttypid, a.atttypmod),
-       coalesce((SELECT string_agg(k.contype::text, '') FROM pg_catalog.pg_constraint k
-                 WHERE k.conrelid = c.oid AND a.attnum = ANY (k.conkey)), '')
-FROM pg_catalog.pg_class c
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-ORDER BY 1, a.attnum
-"""
-RELATIONS = """
-SELECT CASE n.nspname WHEN 'public' THEN '' ELSE n.nspname || '.' END || c.relname,
-       CASE tn.nspname WHEN 'public' THEN '' ELSE tn.nspname || '.' END || t.relname,
-       (SELECT string_agg(a.attname, ', ' ORDER BY p.position)
-        FROM unnest(k.conkey) WITH ORDINALITY AS p (number, position)
-        JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = p.number)
-FROM pg_catalog.pg_constraint k
-JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_catalog.pg_class t ON t.oid = k.confrelid
-JOIN pg_catalog.pg_namespace tn ON tn.oid = t.relnamespace
-WHERE k.contype = 'f' AND k.conparentid = 0
-ORDER BY 1, 2, 3
-"""
-KEY_NAMES = {"p": "PK", "f": "FK", "u": "UK"}
+# So legt SQLAlchemy den Typ `Uuid` an, wo die Datenbank keinen eigenen dafür hat.
+_UUID_LENGTH = 32
 
 
-def schema_after(url: str, migrations: Sequence[Path]) -> ERDiagram:
-    """Das Schema nach diesen Migrationen; die Datenbank dafür entsteht neu und verschwindet wieder."""
-    name = f"overview_{uuid4().hex}"
-    try:
-        with psycopg.connect(url, autocommit=True) as server:
-            server.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-            try:
-                with psycopg.connect(url, dbname=name, autocommit=True) as database:
-                    for migration in migrations:
-                        _apply(database, migration)
-                    return _read_schema(database)
-            finally:
-                server.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
-    except psycopg.Error as error:
-        raise OverviewError(f"datenmodell: Wegwerf-PostgreSQL: {error}") from error
+def schema_after(migrations: Sequence[Path]) -> ERDiagram:
+    """Das Schema nach diesen Migrationen eines Verzeichnisses, mit den allgemeinen Namen der Typen."""
+    with TemporaryDirectory() as directory:
+        url = f"sqlite:///{Path(directory) / 'overview.db'}"
+        try:
+            migrate(url, migrations[0].parent)
+            return _read_schema(inspect(create_engine(url, poolclass=NullPool)))
+        except (MigrationFailed, SQLAlchemyError) as error:
+            raise OverviewError(f"datenmodell: {error}") from error
 
 
-def _apply(database: Connection, migration: Path) -> None:
-    try:
-        database.execute(migration.read_bytes())
-    except psycopg.Error as error:
-        raise OverviewError(f"datenmodell: {migration}: {error}") from error
-
-
-def _read_schema(database: Connection) -> ERDiagram:
-    columns: defaultdict[str, list[Column]] = defaultdict(list)
-    for table, column, kind, constraints in database.execute(COLUMNS):
-        keys = [name for constraint, name in KEY_NAMES.items() if constraint in constraints]
-        columns[table].append(Column(column, kind, ", ".join(keys)))
+def _read_schema(database: Inspector) -> ERDiagram:
+    names = sorted(database.get_table_names())
     return ERDiagram(
-        tables=tuple(Table(table, tuple(found)) for table, found in columns.items()),
-        relations=tuple(Relation(*row) for row in database.execute(RELATIONS)),
+        tables=tuple(Table(name=name, columns=_columns(database, name)) for name in names),
+        relations=tuple(
+            Relation(source=name, target=key["referred_table"], label=", ".join(key["constrained_columns"]))
+            for name in names
+            for key in sorted(database.get_foreign_keys(name), key=lambda key: key["constrained_columns"])
+        ),
     )
+
+
+def _columns(database: Inspector, table: str) -> tuple[Column, ...]:
+    keys = {
+        "PK": database.get_pk_constraint(table)["constrained_columns"],
+        "FK": [name for key in database.get_foreign_keys(table) for name in key["constrained_columns"]],
+        "UK": [name for unique in database.get_unique_constraints(table) for name in unique["column_names"]],
+    }
+    return tuple(
+        Column(
+            name=column["name"],
+            type=_type_name(column["type"]),
+            key=", ".join(key for key, columns in keys.items() if column["name"] in columns),
+        )
+        for column in database.get_columns(table)
+    )
+
+
+def _type_name(kind: TypeEngine[Any]) -> str:
+    """Der Name, unter dem SQLAlchemy den Typ für jede Datenbank kennt, etwa `Text` oder `DateTime`."""
+    if isinstance(kind, CHAR) and kind.length == _UUID_LENGTH:
+        return "Uuid"
+    return type(kind.as_generic()).__name__

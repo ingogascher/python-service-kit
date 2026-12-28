@@ -2,7 +2,8 @@
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+
+from pydantic import BaseModel
 
 # Die Grenzen von Mermaid (maxTextSize, maxEdges): Ein Diagramm darüber stellt GitHub nicht dar.
 MAX_CHARS = 50_000
@@ -10,8 +11,7 @@ MAX_EDGES = 500
 NOT_IN_WORD = re.compile(r"[^A-Za-z0-9_\-\[\]()]+")
 
 
-@dataclass(frozen=True)
-class Column:
+class Column(BaseModel, frozen=True):
     """Eine Spalte; `key` ist PK, FK, UK, eine Verbindung davon („PK, FK“) oder leer."""
 
     name: str
@@ -19,16 +19,14 @@ class Column:
     key: str = ""
 
 
-@dataclass(frozen=True)
-class Table:
+class Table(BaseModel, frozen=True):
     """Eine Tabelle des ER-Diagramms."""
 
     name: str
     columns: tuple[Column, ...]
 
 
-@dataclass(frozen=True)
-class Relation:
+class Relation(BaseModel, frozen=True):
     """Viele Zeilen von `source` verweisen über `label` auf eine Zeile von `target`."""
 
     source: str
@@ -36,8 +34,7 @@ class Relation:
     label: str
 
 
-@dataclass(frozen=True)
-class ERDiagram:
+class ERDiagram(BaseModel, frozen=True):
     """Tabellen einer Datenbank und ihre Beziehungen."""
 
     tables: tuple[Table, ...]
@@ -56,8 +53,7 @@ class ERDiagram:
         return _fenced(lines)
 
 
-@dataclass(frozen=True)
-class Target:
+class Target(BaseModel, frozen=True):
     """Wovon ein Slice abhängt; `group` ist der Titel des Rahmens, in dem es steht, leer: keiner."""
 
     label: str
@@ -65,8 +61,7 @@ class Target:
     is_database: bool = False
 
 
-@dataclass(frozen=True)
-class SliceNode:
+class SliceNode(BaseModel, frozen=True):
     """Ein Slice und wovon er abhängt."""
 
     name: str

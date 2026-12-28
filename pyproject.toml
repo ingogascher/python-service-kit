@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "python-service-kit"
-version = "0.7.0"
+version = "0.8.0"
 description = "Bausteine der Python-Services aus den Microservice-Projekten von my-claude-template"
 readme = "README.md"
 license = "MIT"
@@ -17,28 +17,29 @@ dependencies = ["pydantic>=2.13", "pyjwt[crypto]>=2.15.1"]
 
 # Die FastAPI-Abhängigkeit (python_service_kit.fastapi) nur mit dem Zusatz: python-service-kit[fastapi].
 [project.optional-dependencies]
-fastapi = ["fastapi>=0.168.3"]
+fastapi = ["fastapi>=0.168.4"]
 # Jeder weitere Teil bringt nur seine eigenen Pakete mit; ein Service wählt, was er braucht.
 logs = ["opentelemetry-api>=1.46.2"]
 messaging = ["opentelemetry-api>=1.46.2", "pika>=1.5.2"]
-database = ["psycopg[binary]>=3.3.10", "psycopg-pool>=3.3.1"]
+# Den Treiber bringt der Service mit, etwa psycopg[binary]. `asyncio` bringt greenlet: Ohne es misst OpenTelemetry die
+# Abfragen nicht, obwohl kein Teil des Kits asynchron arbeitet.
+database = ["alembic>=1.20.1", "sqlalchemy[asyncio]>=2.1"]
 cache = ["opentelemetry-api>=1.46.2", "redis>=8.2"]
 # Die Prüfung gegen das Vertrags-Repo: nur unter den Werkzeugen der Tests einbinden.
 contracts = ["jsonschema[format-nongpl]>=4.26", "pyyaml>=6.0.5"]
 # Der Generator der Übersicht (python_service_kit.overview): ein Service bindet ihn nur unter seinen Werkzeugen ein.
-overview = ["fastapi>=0.168.3", "psycopg[binary]>=3.3.10", "pyyaml>=6.0.5"]
+overview = ["alembic>=1.20.1", "fastapi>=0.168.4", "pyyaml>=6.0.5", "sqlalchemy>=2.1"]
 
 # Die Werkzeuge des Gates: nur im Dev-Container (uv sync), nie in einem Service, der das Kit einbindet.
 # Dieselben Versionen wie user-data-service in my-entertainment; fastapi und httpx2 für die Tests der
-# FastAPI-Abhängigkeit (Starlettes TestClient nutzt httpx2), psycopg und pyyaml für die Übersicht.
+# FastAPI-Abhängigkeit (Starlettes TestClient nutzt httpx2), pyyaml für die Übersicht, psycopg für die Tests gegen PostgreSQL.
 [dependency-groups]
 dev = [
-    "fastapi==0.168.3",
+    "fastapi==0.168.4",
     "httpx2==2.18.1",
     "sqlalchemy[asyncio]==2.1.10",
     "alembic==1.20.1",
     "psycopg[binary]==3.3.10",
-    "psycopg-pool==3.3.4",
     "pydantic==2.14.4",
     "pika==1.5.2",
     "redis==8.2.1",
@@ -47,7 +48,6 @@ dev = [
     "opentelemetry-distro==0.67b2",
     "opentelemetry-exporter-otlp-proto-http==1.46.2",
     "opentelemetry-instrumentation-fastapi==0.67b2",
-    "opentelemetry-instrumentation-psycopg==0.67b2",
     "opentelemetry-instrumentation-sqlalchemy==0.67b2",
     "uvicorn==0.58.0",
     "pyyaml==6.0.5",
@@ -73,7 +73,6 @@ norecursedirs = ["testdata"]
 addopts = "-ra"
 markers = [
     "postgres: braucht das Wegwerf-PostgreSQL (make test-integration)",
-    "database: braucht das Wegwerf-PostgreSQL des Dev-Containers (make test-integration)",
     "broker: braucht dazu das Wegwerf-RabbitMQ (make test-integration)",
     "cache: braucht das Wegwerf-Redis (make test-integration)",
 ]
@@ -81,9 +80,11 @@ markers = [
 [tool.ruff]
 line-length = 110
 src = ["src", "tests"]
+# Verbotene Importe (TID251), dieselben für jeden Service, der das Kit einbindet.
+extend = "src/python_service_kit/database-rules.toml"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S", "C4", "SIM", "RET"]
+select = ["E", "F", "I", "B", "UP", "S", "C4", "SIM", "RET", "TID251"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]

@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -22,19 +21,17 @@ class Unreadable(Exception):
     """
 
 
-@dataclass(frozen=True)
-class Event:
+class Event(BaseModel, frozen=True, hide_input_in_errors=True):
     """Ein Event, wie es gespeichert und gesendet wird; `new_event` baut eines."""
 
     id: UUID
     name: str
     occurred_at: datetime
     body: bytes
-    trace: Mapping[str, str] = field(default_factory=dict)
+    trace: Mapping[str, str] = {}
 
 
-@dataclass(frozen=True)
-class Delivery:
+class Delivery(BaseModel, frozen=True, hide_input_in_errors=True):
     """Eine Zustellung beim Empfänger; `attempt` zählt dessen Versuche ab 1."""
 
     id: str
@@ -59,7 +56,7 @@ def new_event(name: str, payload: BaseModel | Mapping[str, object]) -> Event:
         body = payload.model_dump_json(by_alias=True, exclude_none=True)
     else:
         body = json.dumps(payload, ensure_ascii=False)
-    return Event(uuid4(), name, datetime.now(UTC), body.encode(), trace)
+    return Event(id=uuid4(), name=name, occurred_at=datetime.now(UTC), body=body.encode(), trace=trace)
 
 
 def typed[P: BaseModel](model: type[P], handle: Callable[[Delivery, P], None]) -> Handler:
@@ -102,8 +99,7 @@ def _step(step: int | str, fields: frozenset[str]) -> str:
     return str(step) if isinstance(step, int) or step in fields else "*"
 
 
-@dataclass(frozen=True)
-class RetryPlan:
+class RetryPlan(BaseModel, frozen=True):
     """Wann ein gescheitertes Event erneut kommt: erst nach `first`, dann nach jeweils doppelter Zeit.
 
     `rabbitmq-setup` baut die Warteschlangen für die Vorgabe: Ein eigener Plan darf kürzer warten, nicht

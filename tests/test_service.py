@@ -20,10 +20,7 @@ from python_service_kit.contracts import Contracts
 from python_service_kit.database import migrate
 from python_service_kit.health import health_router
 from tests.broker_support import wait_until
-from tests.database_support import empty_database
 from tests.notes_service import MIGRATIONS, create_app
-
-pytestmark = pytest.mark.database
 
 ROOT = Path(__file__).parent.parent
 REPOSITORY = ROOT / "tests" / "testdata" / "contracts"
@@ -41,10 +38,10 @@ def settings(database: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def url() -> Iterator[str]:
-    with empty_database() as address:
-        migrate(address, MIGRATIONS)
-        yield address
+def url(url: str) -> str:
+    """Eine Datenbank mit Notizen und Outbox."""
+    migrate(url, MIGRATIONS)
+    return url
 
 
 def free_port() -> int:
@@ -125,7 +122,7 @@ def silent_at_two_addresses() -> Iterator[str]:
     """Dasselbe unter einem Namen, der zu zwei Adressen führt (IPv4 und IPv6)."""
     with socket.create_server(("", 0), family=socket.AF_INET6, dualstack_ipv6=True) as server:
         port = server.getsockname()[1]
-        yield f"postgresql://test:test@127.0.0.1,[::1]:{port},{port}/test"
+        yield f"postgresql://test:test@/test?host=127.0.0.1,::1&port={port},{port}"
 
 
 @contextmanager
@@ -170,7 +167,10 @@ SILENT = {
 @pytest.mark.parametrize(
     ("database", "status"),
     [
-        pytest.param("answers", 200, id="database answers, RabbitMQ unreachable"),
+        pytest.param("sqlite", 200, id="sqlite answers, RabbitMQ unreachable"),
+        pytest.param(
+            "postgres", 200, id="postgres answers, RabbitMQ unreachable", marks=pytest.mark.postgres
+        ),
         pytest.param("silent", 503, id="database does not answer"),
         pytest.param("two addresses", 503, id="database does not answer at two addresses"),
         pytest.param("silent later", 503, id="database falls silent after connecting"),
@@ -187,7 +187,7 @@ def test_tc_003_005_given_a_service_when_asking_for_its_health_then_status_withi
             app = FastAPI()
             app.include_router(health_router())
         else:
-            app = create_app(settings(url if database == "answers" else silent))
+            app = create_app(settings(url if database in ("sqlite", "postgres") else silent))
         with TestClient(app) as client:
             started = time.monotonic()
 

@@ -3,7 +3,6 @@
 import json
 import urllib.request
 from collections.abc import Mapping
-from dataclasses import dataclass
 from http.client import HTTPException
 from typing import Protocol
 
@@ -28,12 +27,12 @@ class KeySource(Protocol):
         ...
 
 
-@dataclass(frozen=True)
 class JwksSource:
     """Holt die Schlüssel als JSON Web Key Set (RFC 7517, Ed25519 nach RFC 8037) von einer Adresse."""
 
-    url: str
-    timeout_seconds: float = FETCH_TIMEOUT_SECONDS
+    def __init__(self, url: str, timeout_seconds: float = FETCH_TIMEOUT_SECONDS) -> None:
+        self.url = url
+        self.timeout_seconds = timeout_seconds
 
     def fetch(self) -> Mapping[str, Ed25519PublicKey]:
         """Die Ed25519-Schlüssel der Adresse nach Schlüssel-ID, sonst KeyFetchError."""

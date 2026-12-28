@@ -33,7 +33,10 @@ def config_of(user: str, url: str | None = None, **changes: Any) -> RabbitConfig
     """Zugang dieses Service zum Wegwerf-RabbitMQ, mit kurzen Pausen."""
     settings: dict[str, Any] = {"retry_interval": timedelta(milliseconds=200), "retry": SHORT_WAITS} | changes
     return RabbitConfig(
-        url or os.environ["TEST_RABBITMQ_URL"], user, os.environ["TEST_RABBITMQ_PASSWORD"], **settings
+        url=url or os.environ["TEST_RABBITMQ_URL"],
+        user=user,
+        password=os.environ["TEST_RABBITMQ_PASSWORD"],
+        **settings,
     )
 
 

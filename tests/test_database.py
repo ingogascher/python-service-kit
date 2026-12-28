@@ -1,45 +1,34 @@
 """Migrationen, neuester Stand und Testdaten (049 S-004, S-014; 003 S-013, S-019, S-021, S-022)."""
 
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
-from urllib.parse import urlsplit
 
-import psycopg
 import pytest
-from psycopg import OperationalError
+from sqlalchemy import func, make_url, select
+from sqlalchemy.exc import OperationalError
 
-from python_service_kit.database import MigrationFailed, keep_newest, migrate, open_pool
+from python_service_kit.database import Database, MigrationFailed, migrate, open_database
 from python_service_kit.seeding import Seed, SeedingRefused, fill
 from tests.broker_support import Proxy
-from tests.database_support import DATABASES, empty, empty_database, execute, rows, tables
+from tests.database_support import DATABASES, create_notes, empty, insert, only_postgres, rows, tables
+from tests.notes_store import NoteRow, Notes, StoredNote
 from tests.support import raised, result_of
 
-pytestmark = pytest.mark.database
-
-CREATE_NOTE = (
-    "CREATE TABLE note (id text PRIMARY KEY, version timestamptz, title text, state text DEFAULT 'active')"
-)
-NOTES = "SELECT id, version, title FROM note ORDER BY id"
-TITLES = "SELECT title FROM note"
-COUNT = "SELECT count(*) FROM note"
-IDS = "SELECT id FROM note"
+NOTES = select(NoteRow.id, NoteRow.version, NoteRow.title).order_by(NoteRow.id)
+TITLES = select(NoteRow.title)
+COUNT = select(func.count()).select_from(NoteRow)
+IDS = select(NoteRow.id)
 REFERENCE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 DEV = {"DEPLOYMENT_ENVIRONMENT_NAME": "dev"}
 
 
 @pytest.fixture
-def url() -> Iterator[str]:
-    with empty_database() as address:
-        yield address
-
-
-@pytest.fixture
 def notes(url: str) -> str:
     """Eine Datenbank mit der Tabelle der Notizen."""
-    execute(url, CREATE_NOTE)
+    create_notes(url)
     return url
 
 
@@ -48,7 +37,6 @@ NOTE = """op.create_table(
         sa.Column("id", sa.Text(), primary_key=True),
         sa.Column("version", sa.DateTime(timezone=True)),
         sa.Column("title", sa.Text()),
-        sa.Column("state", sa.Text()),
     )"""
 TAG = 'op.create_table("tag", sa.Column("id", sa.Text(), primary_key=True))'
 THIRD = 'op.create_table("third", sa.Column("id", sa.Text(), primary_key=True))'
@@ -100,7 +88,7 @@ def test_tc_049_011_ersetzt_003_tc_006_given_a_database_when_migrating_then_each
 
 def store_kept(url: str) -> None:
     """Daten von vorher."""
-    execute(url, "INSERT INTO note (id) VALUES ('kept')")
+    insert(url, StoredNote(id="kept"))
 
 
 @pytest.mark.postgres
@@ -122,6 +110,12 @@ def test_tc_049_011_ersetzt_003_tc_007_given_a_failing_migration_when_migrating_
 OLD, NEW = REFERENCE, REFERENCE + timedelta(milliseconds=500)
 
 
+def keep_newest(url: str, note: StoredNote) -> bool:
+    """Ein Event mit diesem Stand kommt an, in einer eigenen Transaktion."""
+    with closing(open_database(url)) as database, database.transaction() as session:
+        return Notes(session).keep_newest(note)
+
+
 @pytest.mark.parametrize(
     ("stored", "received", "kept"),
     [
@@ -136,17 +130,11 @@ def test_tc_003_017_given_a_stored_state_when_one_arrives_then_the_newest_stays(
     notes: str, stored: datetime | None, received: datetime, kept: str
 ) -> None:
     # given
-    with psycopg.connect(notes) as connection:
-        if stored is not None:
-            keep_newest(
-                connection, "note", "id", "version", {"id": "n1", "version": stored, "title": "stored"}
-            )
+    if stored is not None:
+        keep_newest(notes, StoredNote(id="n1", version=stored, title="stored"))
 
     # when
-    with psycopg.connect(notes) as connection:
-        saved = keep_newest(
-            connection, "note", "id", "version", {"id": "n1", "version": received, "title": "received"}
-        )
+    saved = keep_newest(notes, StoredNote(id="n1", version=received, title="received"))
 
     # then
     assert saved == (kept == "received")
@@ -157,39 +145,35 @@ def test_tc_003_017_given_a_stored_state_without_a_version_when_one_arrives_then
     notes: str,
 ) -> None:
     # given
-    execute(notes, "INSERT INTO note (id, title) VALUES ('n1', 'stored')")
+    insert(notes, StoredNote(id="n1", title="stored"))
 
     # when
-    with psycopg.connect(notes) as connection:
-        saved = keep_newest(
-            connection, "note", "id", "version", {"id": "n1", "version": NEW, "title": "received"}
-        )
+    saved = keep_newest(notes, StoredNote(id="n1", version=NEW, title="received"))
 
     # then
     assert saved
     assert rows(notes, TITLES) == [("received",)]
 
 
-@pytest.mark.postgres
+@only_postgres
 @pytest.mark.parametrize("first", [OLD, NEW], ids=["the older first", "the newer first"])
 def test_tc_049_003_given_two_states_at_once_when_the_first_is_committed_then_the_newest_stays(
     notes: str, first: datetime
 ) -> None:
     # given
     second = NEW if first == OLD else OLD
-
-    def store_second() -> None:
-        with psycopg.connect(notes) as connection:
-            keep_newest(connection, "note", "id", "version", state_of(second))
-
-    with ThreadPoolExecutor(1) as other, psycopg.connect(notes) as connection:
-        keep_newest(connection, "note", "id", "version", state_of(first))
-        waiting = other.submit(store_second)
+    with (
+        ThreadPoolExecutor(1) as other,
+        closing(open_database(notes)) as opened,
+        opened.transaction() as session,
+    ):
+        Notes(session).keep_newest(state_of(first))
+        waiting = other.submit(keep_newest, notes, state_of(second))
         sleep(0.5)  # so lange braucht die zweite höchstens, bis sie an der ersten hängt
         waits = not waiting.done()
 
         # when
-        connection.commit()
+        session.commit()
         failure = waiting.exception(timeout=10)
 
     # then
@@ -198,19 +182,19 @@ def test_tc_049_003_given_two_states_at_once_when_the_first_is_committed_then_th
     assert rows(notes, NOTES) == [("n1", NEW, NEW.isoformat())]
 
 
-def state_of(version: datetime) -> dict[str, object]:
+def state_of(version: datetime) -> StoredNote:
     """Der Stand der einen Notiz zu dieser Zeit."""
-    return {"id": "n1", "version": version, "title": version.isoformat()}
+    return StoredNote(id="n1", version=version, title=version.isoformat())
 
 
 def write_notes(seed: Seed) -> None:
     for name in ("first", "second"):
-        row = {
-            "id": str(seed.id(name)),
-            "version": seed.ago(timedelta(days=seed.random.randint(1, 300))),
-            "title": f"{name} {seed.random.random()}",
-        }
-        keep_newest(seed.connection, "note", "id", "version", row)
+        note = StoredNote(
+            id=str(seed.id(name)),
+            version=seed.ago(timedelta(days=seed.random.randint(1, 300))),
+            title=f"{name} {seed.random.random()}",
+        )
+        Notes(seed.session).keep_newest(note)
 
 
 class BrokenInTheMiddle(Exception):
@@ -263,7 +247,7 @@ FOREIGN = ("foreign", None, "not mine")
 
 def test_tc_003_025_given_a_foreign_row_when_a_run_breaks_then_only_the_foreign_row(notes: str) -> None:
     # given
-    execute(notes, "INSERT INTO note VALUES ('foreign', NULL, 'not mine')")
+    insert(notes, StoredNote(id="foreign", title="not mine"))
 
     # when
     error = raised(lambda: fill(notes, DEV, REFERENCE, write_and_break))
@@ -275,7 +259,7 @@ def test_tc_003_025_given_a_foreign_row_when_a_run_breaks_then_only_the_foreign_
 
 def test_tc_003_025_given_a_finished_run_when_filling_again_then_nothing_changes(notes: str) -> None:
     # given
-    execute(notes, "INSERT INTO note VALUES ('foreign', NULL, 'not mine')")
+    insert(notes, StoredNote(id="foreign", title="not mine"))
     fill(notes, DEV, REFERENCE, write_notes)
     before = rows(notes, NOTES)
 
@@ -288,11 +272,13 @@ def test_tc_003_025_given_a_finished_run_when_filling_again_then_nothing_changes
     assert FOREIGN in before
 
 
-def test_tc_003_025_given_two_databases_when_filling_both_then_the_same_data(notes: str) -> None:
+def test_tc_003_025_given_two_databases_when_filling_both_then_the_same_data(
+    database: str, notes: str
+) -> None:
     # given
     fill(notes, DEV, REFERENCE, write_notes)
-    with empty_database() as other:
-        execute(other, CREATE_NOTE)
+    with empty(database) as other:
+        create_notes(other)
 
         # when
         fill(other, DEV, REFERENCE, write_notes)
@@ -302,28 +288,27 @@ def test_tc_003_025_given_two_databases_when_filling_both_then_the_same_data(not
         assert len(rows(other, NOTES)) == 2
 
 
+@only_postgres
 def test_pool_given_a_silent_database_when_asking_then_an_error_in_time(url: str) -> None:
     # given
+    address = make_url(url)
     proxy = Proxy(url)
-    parts = urlsplit(url)
-    pool = open_pool(parts._replace(netloc=f"{parts.username}:{parts.password}@{proxy.address}").geturl())
-    with pool.connection() as connection:
-        connection.execute("SELECT 1")
-    proxy.silence()
-    begin = monotonic()
+    host, _, port = proxy.address.rpartition(":")
+    proxied = address.set(host=host, port=int(port)).render_as_string(hide_password=False)
+    with closing(open_database(proxied)) as database:
+        ask(database)
+        proxy.silence()
+        begin = monotonic()
 
-    # when
-    failure = raised(pool.getconn)
+        # when
+        failure = raised(lambda: ask(database))
 
-    # then
-    assert isinstance(failure, OperationalError)
-    assert monotonic() - begin < 10
+        # then
+        assert isinstance(failure, OperationalError)
+        assert monotonic() - begin < 10
 
 
-def test_pool_given_a_long_outage_when_the_database_is_back_then_no_growing_pause(url: str) -> None:
-    # when
-    pool = open_pool(url)
-
-    # then
-    assert pool.reconnect_timeout <= 5
-    pool.close()
+def ask(database: Database) -> None:
+    """Eine Anfrage an die Datenbank."""
+    with database.transaction() as session:
+        session.execute(select(1))

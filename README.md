@@ -10,9 +10,10 @@ Lizenz: MIT (`LICENSE`).
 | Einstellungen aus der Umgebung | `settings` | keiner |
 | FastAPI: angemeldeter Benutzer und Rollen, Gesundheit, JSON:API | `fastapi`, `health`, `jsonapi` | `[fastapi]` |
 | Logs nach dem Log-Vertrag | `logs` | `[logs]` |
-| PostgreSQL: Verbindungen, Migrationen, Testdaten | `database`, `seeding` | `[database]` |
-| Antworten fremder Quellen merken, in Redis | `cache` | `[cache]` |
+| Datenbank über SQLAlchemy: Verbindungen, Repositories, Migrationen, Testdaten | `database`, `repository`, `seeding`, `testing` | `[database]` und der Treiber |
+| Antworten fremder Quellen merken, in Redis, in Tests im Speicher | `cache` | `[cache]` |
 | Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
+| Regeln für den Datenbankzugriff im Gate | `policy`, `database-rules.toml` | keiner |
 | Prüfung gegen das Vertrags-Repo in Tests | `contracts` | `[contracts]` |
 | Übersicht eines Service | `overview` | `[overview]` |
 
@@ -21,17 +22,17 @@ Python ≥ 3.14 (das Gate prüft auf 3.15).
 ## Einbinden
 
 Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Repo, in einer Version `vX.Y.Z`. Mit
-dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie):
+dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.7.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.8.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.7.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.8.0",
 ]
 ```
 
@@ -140,7 +141,7 @@ Rollensatzes, antwortet er jedem Angemeldeten mit 403.
 
 ## Bausteine eines Service
 
-Ein Service mit allem zusammen: `tests/notes_service.py` (Notizen mit JSON:API, PostgreSQL und Events).
+Ein Service mit allem zusammen: `tests/notes_service.py` (Notizen mit JSON:API, Datenbank und Events).
 
 ### Einstellungen
 
@@ -176,16 +177,113 @@ OTLP-Exporter und die Instrumentierung seiner Bibliotheken ein. Senden und Verar
 
 ### Datenbank
 
+Der Zugriff läuft nur über SQLAlchemy; welche Datenbank es ist, sagt allein `DATABASE_URL`. Den Treiber bindet der Service selbst
+ein, für PostgreSQL `psycopg[binary]` (`postgresql://…`).
+
+```python
+database = open_database(url)  # verbindet erst bei der ersten Anfrage
+
+with database.transaction() as session:  # am Ende bestätigt, bei einer Ausnahme verworfen
+    Notes(session).save(note)
+    outbox.add(session, new_event("note.changed.v1", payload))
+```
+
 | Aufruf | Was |
 |---|---|
-| `migrate(url, Path("migrations"))` | jede neue Datei `*.sql` nach der Nummer am Anfang ihres Namens, je eine Transaktion; scheitert eine, bleibt von ihr nichts und `MigrationFailed` nennt sie; eigenes `BEGIN` oder `COMMIT` in der Datei lehnt es ab |
-| `open_pool(url)` | Verbindungen; `with pool.connection() as connection:` ist eine Transaktion |
+| `open_database(url, max_size=10)` | die Verbindungen des Service; vor jeder Ausgabe gefragt, eine verstummte wird ersetzt. Ohne Antwort scheitert die Anfrage nach wenigen Sekunden mit einem Fehler aus `UNAVAILABLE` |
 | `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
-| `keep_newest(connection, "note", key="id", version="version", row={…})` | speichert, wenn unter dem Schlüssel nichts Neueres steht; so schaden doppelte, verspätete und vertauschte Events nicht |
+| `migrate(url, Path("migrations"))` | jede neue Migration von Alembic in der Reihenfolge ihrer Kette, je eine Transaktion; liefert ihre Kennungen. Scheitert eine, bleibt von ihr nichts, und `MigrationFailed` nennt sie |
+| `UtcDateTime` | Spaltentyp für Zeitpunkte: nimmt nur welche mit Zeitzone und liefert immer UTC |
+| `Transaction` | der Typ von `session`, damit nur Repositories SQLAlchemy einbinden |
+
+**Zeitgrenzen des Treibers** stehen in der Adresse. Mit ihnen endet auch eine laufende Abfrage, wenn die Leitung abbricht:
+`postgresql://…/shop?connect_timeout=4&tcp_user_timeout=10000&keepalives_idle=5&keepalives_interval=5&keepalives_count=2`.
+
+**Repositories.** Nur sie bauen Abfragen und kennen Tabellenklassen; heraus und hinein gehen Pydantic-Modelle. Das einer Entity erbt die
+gängigen Befehle, eines für ein Aggregate oder nur zum Lesen gestaltet der Service frei:
+
+```python
+class NoteRow(Base):  # Base: die DeclarativeBase des Service
+    __tablename__ = "note"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    version: Mapped[datetime] = mapped_column(UtcDateTime)
+    title: Mapped[str]
+
+
+class Notes(Repository[NoteRow, Note, str]):  # Tabelle, Modell, Typ des Schlüssels
+    table = NoteRow
+    model = Note
+
+    def titled(self, text: str) -> list[Note]:
+        found = self._session.scalars(
+            select(NoteRow).where(NoteRow.title.contains(text)).order_by(NoteRow.id)
+        )
+        return [self._model_of(row) for row in found]
+```
+
+| Befehl | Was |
+|---|---|
+| `get_by_id(key)` | das Modell oder `None`; bei einem zusammengesetzten Schlüssel ein Tupel |
+| `get(title="Milk")` | das eine mit diesen Feldwerten oder `None`; passen mehrere, `MultipleResultsFound` |
+| `get_all()` | alle, nach Schlüssel geordnet |
+| `save(note)` | legt an oder ersetzt unter demselben Schlüssel, auch wenn ein anderer ihn gerade anlegt |
+| `keep_newest(note)` | speichert nur, wenn unter dem Schlüssel nichts Neueres steht, und sagt, ob; so schaden doppelte, verspätete und vertauschte Events nicht. Neuer sagt die Spalte `version` oder die, die das Repository unter `version = "modified_at"` nennt |
+| `delete(key)` | löscht und sagt, ob es etwas gab |
+
+Jedes Feld des Modells ist eine gleichnamige Spalte; wo nicht, überschreibt das Repository `_model_of` und `_values_of`. Es beginnt
+und bestätigt nie eine Transaktion.
+
+**Migrationen** liegen als `migrations/0001_note.py`, `0002_….py` in einem Verzeichnis; eine `env.py` oder `alembic.ini` gibt es nicht. Jede
+nennt ihre Vorgängerin, `revision` hat höchstens 32 Zeichen:
+
+```python
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0002_note"
+down_revision = "0001_start"  # None bei der ersten
+
+
+def upgrade() -> None:
+    op.create_table(
+        "note",
+        sa.Column("id", sa.Text(), primary_key=True),
+        sa.Column("version", sa.DateTime(timezone=True), nullable=False),
+    )
+```
+
+**Für jede Datenbank gleich:** ein von selbst zählender Schlüssel ist `sa.Integer()`, nicht `BigInteger` (SQLite zählt sonst nicht weiter);
+Listen und JSON sind `sa.JSON()`, mit `none_as_null=True`, wenn `None` „kein Wert“ heißt; abhängige Zeilen löscht der Service selbst.
 
 **Testdaten:** `fill(url, os.environ, reference, write)` ruft `write(seed)` in einer Transaktion auf, nur wenn
 `DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist und `OTEL_RESOURCE_ATTRIBUTES` keine andere Umgebung nennt. `seed.id("name")`, `seed.random` und `seed.ago(…)` liefern bei jedem
-Lauf mit demselben Bezugsdatum dieselben Werte; wer mit `keep_newest` oder `ON CONFLICT` schreibt, verdoppelt nichts.
+Lauf mit demselben Bezugsdatum dieselben Werte; wer mit `Notes(seed.session).save(…)` oder `keep_newest` schreibt, verdoppelt nichts.
+
+**Tests:** `with empty_database() as url:` (Modul `testing`) gibt jedem Test eine eigene leere SQLite-Datei,
+`empty_database(server)` ein eigenes Schema in einem Wegwerf-PostgreSQL. So laufen dieselben Tests auf beiden.
+
+### Regeln im Gate
+
+Der Linter verbietet Treiber, SQL als Text, den Teil von SQLAlchemy für nur eine Datenbank und Datenklassen ohne Pydantic. Die Liste kommt
+mit dem Kit, in der `pyproject.toml` des Service (`python3.15`: die Version seines `.venv`):
+
+```toml
+[tool.ruff]
+extend = ".venv/lib/python3.15/site-packages/python_service_kit/database-rules.toml"
+
+[tool.ruff.lint]
+select = ["E", "F", "TID251"]  # die bisherigen und TID251
+```
+
+Was der Linter nicht sieht, findet `python -m python_service_kit.policy src tests migrations`: SQL als Text in Aufrufen wie `op.execute`, Angaben für
+nur eine Datenbank wie `postgresql_where` und Ausnahmen ohne Grund. Eine Ausnahme nennt ihn in ihrer Zeile:
+
+```python
+import psycopg  # noqa: TID251 — prüft den Treiber selbst
+
+op.execute("…")  # policy: allow — diese Datenbank kennt keinen anderen Weg
+```
 
 ### Cache
 
@@ -194,18 +292,24 @@ Mit dem Zusatz `python-service-kit[cache]` merkt sich ein Service, was er bei ei
 ```python
 from python_service_kit.cache import Cache, CacheConfig, Fresh, SourceFailed
 
-pages = Cache(CacheConfig("redis://shop-cache:6379", "shop-service", password)).area("page", version=1)
+pages = Cache(CacheConfig.from_settings(settings)).area("page", version=1)
 
 
 def load() -> Fresh:
     answer = client.get(address)
     if answer.status_code == 404:
         raise SourceFailed("not-found")
-    return Fresh(answer.content, lifetime=timedelta(days=7))
+    return Fresh(content=answer.content, lifetime=timedelta(days=7))
 
 
 content = pages.fetch(address, load)
 ```
+
+| Variable | Bedeutung |
+|---|---|
+| `CACHE_URL` | Adresse ohne Zugangsdaten, etwa `redis://shop-cache:6379` |
+| `CACHE_USER`, `CACHE_PASSWORD` | Benutzer und Passwort des Service |
+| `CACHE_LOCATION` | `redis` (Vorgabe) oder `memory`: im Speicher des Prozesses, ohne die übrigen Variablen. Nur mit `DEPLOYMENT_ENVIRONMENT_NAME=test`, sonst meldet `settings.check()` einen Fehler |
 
 - **Lebensdauer:** zwischen 1 ms und einer Woche; Lesen verlängert sie nicht. Eine andere Dauer ist ein `ValueError`.
 - **Zugleich gefragt:** Innerhalb eines Prozesses holt nur einer, die anderen bekommen dieselbe Antwort oder denselben Fehler.
@@ -222,13 +326,13 @@ In den Cache gehört nichts, was es nur dort gibt, und nichts Personenbezogenes.
 ### Events
 
 Warteschlangen und Rechte legt `rabbitmq-setup` aus go-service-kit an, der Service nie. Senden, in der Transaktion der
-Änderung (die Tabelle `event_outbox` steht im Docstring von `messaging.outbox`):
+Änderung (die Tabellen `event_outbox` und `event_outbox_sender` stehen als Migration im Docstring von `messaging.outbox`):
 
 ```python
-with pool.connection() as connection:
-    connection.execute("INSERT INTO note …")
-    outbox.add(connection, new_event("note.changed.v1", payload))
-sender.wake()  # sender = OutboxSender(pool, broker); sender.start() beim Start des Service
+with database.transaction() as session:
+    Notes(session).save(note)
+    outbox.add(session, new_event("note.changed.v1", payload))
+sender.wake()  # sender = OutboxSender(database, broker); sender.start() beim Start des Service
 ```
 
 Empfangen:
@@ -254,7 +358,7 @@ Logeintrag des Kits nennt den Inhalt. Fällt RabbitMQ aus, läuft der Service we
 
 ### JSON:API
 
-`jsonapi.install(app, unavailable=[psycopg.OperationalError, PoolTimeout])` gibt jedem Fehler der App die Form von JSON:API,
+`jsonapi.install(app, unavailable=UNAVAILABLE)` gibt jedem Fehler der App die Form von JSON:API,
 auch 401 und 403 der Token-Prüfung; Ausnahmen aus `unavailable` werden 503 und stehen als Fehler im Log, ungültige Eingaben 400 mit ihrer Stelle, ein
 Inhalt mit anderem Medientyp als `application/vnd.api+json` 415. `document(…)` antwortet mit einem `Resource` oder einer Liste,
 `RequestDocument[Note]` liest eine Anfrage. Verknüpfungen, Blättern und der Header `Accept` gehören nicht dazu.
@@ -278,7 +382,7 @@ dieselben wie bei den Go-Services (`overview` in `go-service-kit`), die Übersic
 
 | Befehl | Was | Braucht |
 |---|---|---|
-| `… generate <verzeichnis>` | Übersicht neu schreiben; ohne Änderung bleibt jede Datei gleich | mit Migrationen ein Wegwerf-PostgreSQL unter `TEST_DATABASE_URL`, dessen Benutzer Datenbanken anlegen darf |
+| `… generate <verzeichnis>` | Übersicht neu schreiben; ohne Änderung bleibt jede Datei gleich | nichts weiter; das Datenmodell entsteht aus den Migrationen in einer SQLite-Datei, die danach verschwindet |
 | `… check <verzeichnis>` | Exit 1, wenn die eingecheckte Übersicht veraltet ist; noch keine eingecheckt: Exit 0 mit Hinweis | keine Datenbank; ändert keine Datei |
 
 ### Einrichten
@@ -288,11 +392,11 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.7.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.8.0",
 ]
 ```
 
-Im `Makefile` laufen beide Befehle im Dev-Container, neben dem das Wegwerf-PostgreSQL steht:
+Im `Makefile` laufen beide Befehle im Dev-Container:
 
 ```make
 OVERVIEW := $(DEV_EXEC) python -m python_service_kit.overview
@@ -305,21 +409,13 @@ docs-check: dev-ensure ## Übersicht aktuell? Ohne Datenbank (Teil von cs und cs
 	@$(OVERVIEW) check /app
 ```
 
-Mit Datenbank wartet `dev-up` nach dem Start der Container, bis PostgreSQL bereit ist; sonst scheitert `make docs` direkt
-nach einem Neubau:
-
-```make
-	@i=0; until docker exec $(TEST_DB) pg_isready -h 127.0.0.1 -U test -d test -q; do \
-		i=$$((i + 1)); [ $$i -lt 60 ] || { echo "Wegwerf-Datenbank nicht bereit" >&2; exit 1; }; sleep 1; done
-```
-
 Was vom Üblichen abweicht, steht in der `pyproject.toml`:
 
 ```toml
 [tool.python-service-kit.overview]
 name = "user-data-service"               # Name in den Verträgen, wenn er nicht [project] name ist
 app = "app:create_app"                   # die FastAPI-App oder die Funktion, die sie baut (Vorgabe: main:app)
-migrations-table = "schema_migration"    # Tabelle der Migrations-Buchhaltung (Vorgabe: schema_migrations)
+migrations-table = "schema_migration"    # Tabelle der Migrations-Buchhaltung (Vorgabe: alembic_version)
 ```
 
 Die App wird geladen, aber nie gestartet. Eine Funktion bekommt für jeden Parameter ohne Vorgabe einen Platzhalter; sie
@@ -335,7 +431,7 @@ passt besser als ein Modul, das beim Laden die Umgebung liest oder eine Verbindu
 | Zugang | `require_roles` (die Rollen) und `current_user` („angemeldet“) am Weg, an seinem Router oder in einer Abhängigkeit | „ohne eigene Prüfung“ |
 | Events | `schemas/schemas/event-registry.yaml`, Felder aus `events/<event>.schema.json`; ein Slice nutzt ein Event, dessen Name in seinem Code oder in gemeinsam genutztem Code steht, den er aufruft | „Lücke: kein Schema“ |
 | Tabellen eines Slice | Namen der Tabellen aus den Migrationen in den Zeichenketten seines Codes und des gemeinsam genutzten, den er aufruft (Näherung) | „keine“ |
-| Datenmodell | die `.sql`-Dateien in `migrations/`, der Reihe nach auf eine frische Datenbank angewandt, die danach wieder verschwindet | „keine Datenbank“ |
+| Datenmodell | die Migrationen von Alembic in `migrations/`, der Reihe nach auf eine frische SQLite-Datei angewandt, die danach wieder verschwindet; Typen mit ihrem allgemeinen Namen (`Uuid`, `DateTime`) | „keine Datenbank“ |
 | Tests | pytest-Tests mit `NNN TC-###` im Test oder im Kommentar darüber oder `tc_NNN_###` im Namen | „keine“ |
 
 Ein Datenobjekt ist eine Klasse mit der Zeile `# overview:data` unmittelbar darüber, bei Dekoratoren über dem ersten; die
@@ -350,14 +446,14 @@ class SavedSearch(BaseModel):
 
 ## Quality Gate
 
-Alles läuft im Dev-Container (`make dev-up` baut ihn und installiert die Abhängigkeiten aus `uv.lock` nach `.venv/`,
-startet daneben ein Wegwerf-PostgreSQL; `make dev-down` entfernt beide), nie mit lokalem Python.
+Alles läuft im Dev-Container (`make dev-up` baut ihn und installiert die Abhängigkeiten aus `uv.lock` nach `.venv/`;
+`make dev-down` entfernt ihn), nie mit lokalem Python.
 
 | Befehl | Was |
 |---|---|
 | `make quality` | komplettes Gate: cs → audit → tests — vor jedem Push und jedem Tag |
 | `make quality-ci` | dasselbe Gate wie in der CI: veraltete Abhängigkeiten warnen nur |
-| `make cs-fast` | schnelle Prüfung ohne Typprüfung und Tests (lint, complexity, duplication) |
+| `make cs-fast` | schnelle Prüfung ohne Typprüfung und Tests (lint, complexity, duplication, policy) |
 | `make test-namen` | Namen je Clone: alles, was `make` anlegt, trägt die Kennung des Clones (ohne Container) |
 | `make format` | Lint-Befunde und Format korrigieren (ruff) |
 | `make lock` | `uv.lock` nach einer Änderung an `pyproject.toml` nachziehen (bei laufendem Dev-Container) |
@@ -367,10 +463,10 @@ startet daneben ein Wegwerf-PostgreSQL; `make dev-down` entfernt beide), nie mit
 Die Schritte: `lint` (ruff check und format, `uv lock --check`, hadolint), `typecheck` (mypy strict), `complexity`
 (xenon), `dead-code` (vulture), `duplication` (pylint duplicate-code), `deps-audit` (pip-audit über `uv.lock`),
 `secrets` (gitleaks über die Historie), `outdated` (`scripts/outdated.sh`: neuere Versionen ab sieben Tagen Alter),
-`test-unit` (pytest mit Abdeckung), `test-integration` (pytest gegen das Wegwerf-PostgreSQL und ein
-Wegwerf-RabbitMQ, das jeder Lauf neu anlegt; einzelne Tests mit `TESTS='-k 003_014'`), `coverage` (Untergrenze
-`fail_under` in `pyproject.toml`). `architecture`, `policy`, `test-contract` und `test-e2e` entfallen vorerst; `make`
-nennt je den Grund.
+`policy` (Regeln für den Datenbankzugriff), `test-unit` (pytest mit Abdeckung, auf SQLite und mit dem Cache im Speicher, ohne weitere
+Container), `test-integration` (dieselben Tests gegen PostgreSQL und Redis, dazu die mit RabbitMQ; jeder Lauf legt alle drei neu an;
+einzelne Tests mit `TESTS='-k 003_014'`), `coverage` (Untergrenze `fail_under` in `pyproject.toml`). `architecture`, `test-contract` und
+`test-e2e` entfallen vorerst; `make` nennt je den Grund.
 
 Ändert sich `pyproject.toml`, scheitert `make dev-up` an `uv sync --locked`, bis `make lock` `uv.lock` nachgezogen
 hat; danach baut das nächste `make quality` den Dev-Container neu.

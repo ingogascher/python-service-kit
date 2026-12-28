@@ -3,8 +3,9 @@
 import os
 import tomllib
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from python_service_kit.overview.errors import OverviewError
 
@@ -12,8 +13,7 @@ from python_service_kit.overview.errors import OverviewError
 SKIPPED_DIRECTORIES = frozenset({"node_modules", "testdata", "venv"})
 
 
-@dataclass(frozen=True)
-class Project:
+class Project(BaseModel, frozen=True):
     """Was die `pyproject.toml` über den Service sagt, auch unter `[tool.python-service-kit.overview]`."""
 
     root: Path
@@ -38,7 +38,7 @@ def read_project(root: Path) -> Project:
         name=settings.get("name", name),
         description=" ".join(project.get("description", "").split()),
         app=settings.get("app", "main:app"),
-        bookkeeping=settings.get("migrations-table", "schema_migrations"),
+        bookkeeping=settings.get("migrations-table", "alembic_version"),
     )
 
 

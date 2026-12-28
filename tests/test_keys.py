@@ -4,9 +4,9 @@ import socket
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
 
 import pytest
+from pydantic import BaseModel
 
 from python_service_kit.auth import InvalidToken, KeysUnavailable, TokenVerifier, User
 from python_service_kit.jwks import JwksSource
@@ -40,8 +40,7 @@ class Clock:
         return self.now
 
 
-@dataclass(frozen=True)
-class Refetch:
+class Refetch(BaseModel, frozen=True, arbitrary_types_allowed=True):
     """Eine Zeile aus 055 TC-004; `attempts`: wann (Sekunden vor jetzt) geholt wurde und was es da gab."""
 
     attempts: tuple[tuple[float, tuple[Keys, ...]], ...]
@@ -52,15 +51,69 @@ class Refetch:
 
 
 REFETCHES: dict[str, Refetch] = {
-    "neuer Schlüssel nach 60 s": Refetch(((60, (K1,)),), (K1, K2), K2, User, 1),
-    "neuer Schlüssel nach 59 s": Refetch(((59, (K1,)),), (K1, K2), K2, InvalidToken, 0),
-    "unbekannt auch nach dem Holen": Refetch(((60, (K1,)),), (K1,), K2, InvalidToken, 1),
-    "entfernter Schlüssel nach 4 min 59 s": Refetch(((299, (K1, K2)),), (K2,), K1, User, 0),
-    "entfernter Schlüssel nach 5 min": Refetch(((300, (K1, K2)),), (K2,), K1, InvalidToken, 1),
-    "nicht erreichbar nach 5 min": Refetch(((300, (K1,)),), UNREACHABLE, K1, User, 1),
-    "gescheitert vor 1 s": Refetch(((360, (K1,)), (1, UNREACHABLE)), UNREACHABLE, K1, User, 0),
-    "kein Schlüssel, versucht vor 1 s": Refetch(((1, UNREACHABLE),), (K1,), K1, User, 1),
-    "kein Schlüssel, versucht vor 0,5 s": Refetch(((0.5, UNREACHABLE),), (K1,), K1, KeysUnavailable, 0),
+    "neuer Schlüssel nach 60 s": Refetch(
+        attempts=((60, (K1,)),),
+        offered=(K1, K2),
+        token_of=K2,
+        result=User,
+        fetches=1,
+    ),
+    "neuer Schlüssel nach 59 s": Refetch(
+        attempts=((59, (K1,)),),
+        offered=(K1, K2),
+        token_of=K2,
+        result=InvalidToken,
+        fetches=0,
+    ),
+    "unbekannt auch nach dem Holen": Refetch(
+        attempts=((60, (K1,)),),
+        offered=(K1,),
+        token_of=K2,
+        result=InvalidToken,
+        fetches=1,
+    ),
+    "entfernter Schlüssel nach 4 min 59 s": Refetch(
+        attempts=((299, (K1, K2)),),
+        offered=(K2,),
+        token_of=K1,
+        result=User,
+        fetches=0,
+    ),
+    "entfernter Schlüssel nach 5 min": Refetch(
+        attempts=((300, (K1, K2)),),
+        offered=(K2,),
+        token_of=K1,
+        result=InvalidToken,
+        fetches=1,
+    ),
+    "nicht erreichbar nach 5 min": Refetch(
+        attempts=((300, (K1,)),),
+        offered=UNREACHABLE,
+        token_of=K1,
+        result=User,
+        fetches=1,
+    ),
+    "gescheitert vor 1 s": Refetch(
+        attempts=((360, (K1,)), (1, UNREACHABLE)),
+        offered=UNREACHABLE,
+        token_of=K1,
+        result=User,
+        fetches=0,
+    ),
+    "kein Schlüssel, versucht vor 1 s": Refetch(
+        attempts=((1, UNREACHABLE),),
+        offered=(K1,),
+        token_of=K1,
+        result=User,
+        fetches=1,
+    ),
+    "kein Schlüssel, versucht vor 0,5 s": Refetch(
+        attempts=((0.5, UNREACHABLE),),
+        offered=(K1,),
+        token_of=K1,
+        result=KeysUnavailable,
+        fetches=0,
+    ),
 }
 
 

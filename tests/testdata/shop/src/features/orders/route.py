@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from shared.database import execute
+from shared.database import Orders
 
 from python_service_kit.auth import User
 from python_service_kit.fastapi import current_user, require_roles
@@ -25,10 +25,10 @@ class Order(BaseModel):
 
 @router.get("")
 def list_orders(user: Annotated[User, Depends(current_user)]) -> list[str]:
-    return execute("SELECT id FROM orders WHERE customer_id = %s", user.id)
+    return Orders().of_customer(user.id)
 
 
 @router.delete(BY_ID)
 def cancel_order(order_id: str, _: Annotated[User, Depends(require_roles("admin"))]) -> str:
-    execute("DELETE FROM orders WHERE id = %s", order_id)
+    Orders().cancel(order_id)
     return ORDER_PLACED

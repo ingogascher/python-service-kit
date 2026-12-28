@@ -1,16 +1,17 @@
-"""Merkt sich Antworten fremder Quellen in Redis (Zusatz `[cache]`)."""
+"""Merkt sich Antworten fremder Quellen in Redis, in Tests im Speicher (Zusatz `[cache]`)."""
 
 import logging
 import time
 from collections.abc import Callable
 from compression import zstd
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
 from datetime import timedelta
 from threading import Lock
+from typing import Self
 
 import redis
 from opentelemetry import metrics
+from pydantic import BaseModel, Field, model_validator
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
@@ -25,6 +26,7 @@ PAUSE = timedelta(seconds=30)
 # Lesen und Ablegen warten je höchstens so lange; eine Anfrage braucht beides.
 _PATIENCE = timedelta(milliseconds=200)
 
+_LOCATION = "CACHE_LOCATION"
 _CONTENT, _FAILURE = b"c", b"f"
 # Die Prüfsumme erkennt einen beschädigten Eintrag.
 _COMPRESSION: dict[int, int] = {zstd.CompressionParameter.checksum_flag: 1}
@@ -47,16 +49,16 @@ class SourceFailed(Exception):
         self.reason = reason
 
 
-@dataclass(frozen=True)
-class CacheConfig:
+class CacheConfig(BaseModel, frozen=True, hide_input_in_errors=True):
     """Zugang eines Service; seine Einträge beginnen mit dem Namen des Benutzers.
 
-    `in_memory` legt sie in den Speicher des Prozesses statt nach Redis: nur für Tests.
+    `in_memory` legt sie in den Speicher des Prozesses statt nach Redis: nur für Tests, `url` und `password`
+    zählen dann nicht.
     """
 
     url: str
     user: str
-    password: str = field(repr=False)
+    password: str = Field(repr=False)
     in_memory: bool = False
 
     @classmethod
@@ -64,27 +66,36 @@ class CacheConfig:
         """Aus `CACHE_URL`, `CACHE_USER` und `CACHE_PASSWORD`; `CACHE_LOCATION=memory` braucht sie nicht und
         gilt nur in der Umgebung `test`.
         """
-        raise NotImplementedError
+        location = settings.matching(_LOCATION, "redis|memory", "redis or memory", default="redis")
+        if location == "memory":
+            settings.only_in_test(_LOCATION)
+            return cls(url="", user="", password="", in_memory=True)
+        return cls(
+            url=settings.address("CACHE_URL", "redis", "rediss"),
+            user=settings.text("CACHE_USER"),
+            password=settings.text("CACHE_PASSWORD"),
+        )
 
 
-@dataclass(frozen=True)
-class Fresh:
+class Fresh(BaseModel, frozen=True, hide_input_in_errors=True):
     """Was die Quelle geliefert hat und wie lange es gilt, höchstens `LONGEST_LIFETIME`."""
 
     content: bytes
     lifetime: timedelta
 
-    def __post_init__(self) -> None:
+    @model_validator(mode="after")
+    def _lives_long_enough(self) -> Self:
         if not _SHORTEST_LIFETIME <= self.lifetime <= LONGEST_LIFETIME:
             raise ValueError(f"lifetime must be between {_SHORTEST_LIFETIME} and {LONGEST_LIFETIME}")
+        return self
 
 
 class Cache:
     """Der Zugang eines Service zu Redis. Ohne Redis arbeitet er weiter, er merkt sich nur nichts."""
 
     def __init__(self, config: CacheConfig, clock: Callable[[], float] = time.monotonic) -> None:
-        self._entries: _Entries | _MemoryEntries = (
-            _MemoryEntries(clock) if config.in_memory else _Entries(config, clock)
+        self._entries: _RedisEntries | _MemoryEntries = (
+            _MemoryEntries(clock) if config.in_memory else _RedisEntries(config, clock)
         )
         self._user = config.user
         self._lock = Lock()
@@ -109,7 +120,7 @@ class Cache:
 class Area:
     """Einträge einer Art, siehe `Cache.area`."""
 
-    def __init__(self, entries: _Entries | _MemoryEntries, name: str, prefix: str) -> None:
+    def __init__(self, entries: _RedisEntries | _MemoryEntries, name: str, prefix: str) -> None:
         self._entries = entries
         self._name = name
         self._prefix = prefix
@@ -154,23 +165,35 @@ class Area:
 
 
 class _MemoryEntries:
-    """Dieselben Einträge im Speicher des Prozesses."""
+    """Einträge im Speicher des Prozesses, mit denselben Regeln wie in Redis."""
 
     def __init__(self, clock: Callable[[], float]) -> None:
         self._clock = clock
+        self._lock = Lock()
         # Je Name Art, Inhalt und bis wann der Eintrag gilt.
         self.stored: dict[str, tuple[bytes, bytes, float]] = {}
 
     def read(self, name: str, area: str) -> tuple[bytes, bytes] | None:
         """Art und Inhalt des Eintrags; keiner, wenn er fehlt oder abgelaufen ist."""
-        raise NotImplementedError
+        with self._lock:
+            entry = self._valid(name)
+        _count(area, "miss" if entry is None else "hit")
+        return entry
 
     def write(self, name: str, kind: bytes, content: bytes, lifetime: timedelta) -> None:
         """Legt den Eintrag ab; ein Fehler ersetzt nie einen gültigen."""
-        raise NotImplementedError
+        with self._lock:
+            if kind != _FAILURE or self._valid(name) is None:
+                self.stored[name] = kind, content, self._clock() + lifetime.total_seconds()
+
+    def _valid(self, name: str) -> tuple[bytes, bytes] | None:
+        entry = self.stored.get(name)
+        if entry is None or self._clock() >= entry[2]:
+            return None
+        return entry[:2]
 
 
-class _Entries:
+class _RedisEntries:
     """Liest und legt ab, ohne je zu werfen; nach einem Ausfall lässt es Redis eine Weile in Ruhe."""
 
     def __init__(self, config: CacheConfig, clock: Callable[[], float]) -> None:

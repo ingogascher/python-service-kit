@@ -65,7 +65,7 @@ def _slice_section(slices: Sequence[Slice]) -> Iterator[str]:
     if not slices:
         yield NONE
         return
-    charts = slice_charts([SliceNode(s.name, s.targets) for s in slices])
+    charts = slice_charts([SliceNode(name=s.name, targets=s.targets) for s in slices])
     for number, chart in enumerate(charts, 1):
         if len(charts) > 1:
             yield f"Teil {number} von {len(charts)}:"

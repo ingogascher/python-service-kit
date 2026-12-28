@@ -545,7 +545,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.168.3"
+version = "0.168.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -556,9 +556,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/10/90/26e35edac22d795c259f9c54dc97c28a08b53ec03c35225bfc5426974341/fastapi-0.168.3.tar.gz", hash = "sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02", size = 569014, upload-time = "2026-12-17T21:44:07.009Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/22/6c/d99381b3fdd5762e1bde4242d4a1e104be4c5914f0f1d2acd841febc50ab/fastapi-0.168.4.tar.gz", hash = "sha256:20f79c987662b83fffef28c71b4893335f5019638e05ab99d9da7c836bed107a", size = 569264, upload-time = "2026-12-21T14:34:56.817Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl", hash = "sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb", size = 165471, upload-time = "2026-12-17T21:44:05.508Z" },
+    { url = "https://files.pythonhosted.org/packages/39/36/29dcafbb49f78f9aa9b421c2f3594de4490cff8e69edeb464cdf4ce4b2ae/fastapi-0.168.4-py3-none-any.whl", hash = "sha256:93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66", size = 165487, upload-time = "2026-12-21T14:34:55.367Z" },
 ]
 
 [[package]]
@@ -1244,21 +1244,6 @@ wheels = [
 ]
 
 [[package]]
-name = "opentelemetry-instrumentation-dbapi"
-version = "0.67b2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-instrumentation" },
-    { name = "opentelemetry-semantic-conventions" },
-    { name = "wrapt" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/fa/43/b8c75987f5cd95a0943b72ff8e0f23f60a43709ca4deeef394d1f8539b68/opentelemetry_instrumentation_dbapi-0.67b2.tar.gz", hash = "sha256:5fdabb044ec9666cc26b1ae22df75527582f8e64f37c0fc807b191df1693be26", size = 21678, upload-time = "2026-12-17T10:13:53.229Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/61/13/ad3022f670c4b8119135e19ace2a185c0ef89bcd01a73700241a507e4165/opentelemetry_instrumentation_dbapi-0.67b2-py3-none-any.whl", hash = "sha256:9d0145c0c497374c2fc342621a444f643aff4c1e9acadcf50fa190e3baaeef68", size = 15054, upload-time = "2026-12-17T10:13:11.17Z" },
-]
-
-[[package]]
 name = "opentelemetry-instrumentation-fastapi"
 version = "0.67b2"
 source = { registry = "https://pypi.org/simple" }
@@ -1272,20 +1257,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/17/8b/3f4ee099d1f8efab04d06267197172b0da061f6c9108fe728f5ca4bb59f8/opentelemetry_instrumentation_fastapi-0.67b2.tar.gz", hash = "sha256:d8d6d899096a75a323f78a0dfba5b4471b16f44ac9df5bac05decaf78296416a", size = 26824, upload-time = "2026-12-17T10:13:55.527Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6f/8e/2f2b5a9875fb3c704beb33308239b97f4568b366805a4560869e3317488e/opentelemetry_instrumentation_fastapi-0.67b2-py3-none-any.whl", hash = "sha256:973808b93bd5847f334b151b1af5d7776a77fdf3576c8bb98261320075a253ba", size = 14333, upload-time = "2026-12-17T10:13:14.209Z" },
-]
-
-[[package]]
-name = "opentelemetry-instrumentation-psycopg"
-version = "0.67b2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-instrumentation" },
-    { name = "opentelemetry-instrumentation-dbapi" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2c/a5/f273d9d4f1fe6c6524d015441bb7eccace4c792b893a645d5cacbbb35ed0/opentelemetry_instrumentation_psycopg-0.67b2.tar.gz", hash = "sha256:3937c101722e2d666c8f6296350ff63101ac35755cbe72b783c05cb7e8f96a94", size = 14162, upload-time = "2026-12-17T10:14:00.892Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/f2/63/f841aefd4b930a439264701125953b6ddc91d08873b6d8e8904641dd3f50/opentelemetry_instrumentation_psycopg-0.67b2-py3-none-any.whl", hash = "sha256:698d755589da82d1bde76203ea2c7729d2c6b2da25c6e3c8550e2a8db76a5b53", size = 11431, upload-time = "2026-12-17T10:13:21.834Z" },
 ]
 
 [[package]]
@@ -1523,18 +1494,6 @@ wheels = [
 ]
 
 [[package]]
-name = "psycopg-pool"
-version = "3.3.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ec/f4/bc762708d6dafd1038b15bd4c933cfa4ed9074af3fae9c79991db4858856/psycopg_pool-3.3.4.tar.gz", hash = "sha256:ef1db57fb80c10f7a9bd378fc076a528daf16c1bc6175ca2dedf938ccf05b01f", size = 33892, upload-time = "2026-12-08T10:27:08.997Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/f5/e4/1f7849571176e45c606c1ee06d9a47963a21ec32bf6e1d9e1bbddcb2fc29/psycopg_pool-3.3.4-py3-none-any.whl", hash = "sha256:be97c68ac0bf7c9eb95cd9640a5844e0eff3c5151df8805894d8873f30a8cecd", size = 42507, upload-time = "2026-12-08T10:27:04.944Z" },
-]
-
-[[package]]
 name = "py-serializable"
 version = "2.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1736,7 +1695,7 @@ wheels = [
 
 [[package]]
 name = "python-service-kit"
-version = "0.7.0"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "pydantic" },
@@ -1753,8 +1712,8 @@ contracts = [
     { name = "pyyaml" },
 ]
 database = [
-    { name = "psycopg", extra = ["binary"] },
-    { name = "psycopg-pool" },
+    { name = "alembic" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
 ]
 fastapi = [
     { name = "fastapi" },
@@ -1767,9 +1726,10 @@ messaging = [
     { name = "pika" },
 ]
 overview = [
+    { name = "alembic" },
     { name = "fastapi" },
-    { name = "psycopg", extra = ["binary"] },
     { name = "pyyaml" },
+    { name = "sqlalchemy" },
 ]
 
 [package.dev-dependencies]
@@ -1782,12 +1742,10 @@ dev = [
     { name = "opentelemetry-distro" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-instrumentation-fastapi" },
-    { name = "opentelemetry-instrumentation-psycopg" },
     { name = "opentelemetry-instrumentation-sqlalchemy" },
     { name = "pika" },
     { name = "pip-audit" },
     { name = "psycopg", extra = ["binary"] },
-    { name = "psycopg-pool" },
     { name = "pydantic" },
     { name = "pylint" },
     { name = "pytest" },
@@ -1805,40 +1763,39 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.168.3" },
-    { name = "fastapi", marker = "extra == 'overview'", specifier = ">=0.168.3" },
+    { name = "alembic", marker = "extra == 'database'", specifier = ">=1.20.1" },
+    { name = "alembic", marker = "extra == 'overview'", specifier = ">=1.20.1" },
+    { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.168.4" },
+    { name = "fastapi", marker = "extra == 'overview'", specifier = ">=0.168.4" },
     { name = "jsonschema", extras = ["format-nongpl"], marker = "extra == 'contracts'", specifier = ">=4.26" },
     { name = "opentelemetry-api", marker = "extra == 'cache'", specifier = ">=1.46.2" },
     { name = "opentelemetry-api", marker = "extra == 'logs'", specifier = ">=1.46.2" },
     { name = "opentelemetry-api", marker = "extra == 'messaging'", specifier = ">=1.46.2" },
     { name = "pika", marker = "extra == 'messaging'", specifier = ">=1.5.2" },
-    { name = "psycopg", extras = ["binary"], marker = "extra == 'database'", specifier = ">=3.3.10" },
-    { name = "psycopg", extras = ["binary"], marker = "extra == 'overview'", specifier = ">=3.3.10" },
-    { name = "psycopg-pool", marker = "extra == 'database'", specifier = ">=3.3.1" },
     { name = "pydantic", specifier = ">=2.13" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "pyyaml", marker = "extra == 'contracts'", specifier = ">=6.0.5" },
     { name = "pyyaml", marker = "extra == 'overview'", specifier = ">=6.0.5" },
     { name = "redis", marker = "extra == 'cache'", specifier = ">=8.2" },
+    { name = "sqlalchemy", marker = "extra == 'overview'", specifier = ">=2.1" },
+    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'database'", specifier = ">=2.1" },
 ]
 provides-extras = ["fastapi", "logs", "messaging", "database", "cache", "contracts", "overview"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "alembic", specifier = "==1.20.1" },
-    { name = "fastapi", specifier = "==0.168.3" },
+    { name = "fastapi", specifier = "==0.168.4" },
     { name = "httpx2", specifier = "==2.18.1" },
     { name = "jsonschema", extras = ["format-nongpl"], specifier = "==4.26.0" },
     { name = "mypy", specifier = "==2.5.0" },
     { name = "opentelemetry-distro", specifier = "==0.67b2" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = "==1.46.2" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = "==0.67b2" },
-    { name = "opentelemetry-instrumentation-psycopg", specifier = "==0.67b2" },
     { name = "opentelemetry-instrumentation-sqlalchemy", specifier = "==0.67b2" },
     { name = "pika", specifier = "==1.5.2" },
     { name = "pip-audit", specifier = "==2.10.1" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
-    { name = "psycopg-pool", specifier = "==3.3.4" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pylint", specifier = "==4.2.1" },
     { name = "pytest", specifier = "==9.2.0" },

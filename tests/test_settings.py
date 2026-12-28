@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from python_service_kit.messaging.connection import RabbitConfig
+from python_service_kit.messaging import connection
 from python_service_kit.settings import InvalidSettings, Settings
 from tests.support import result_of
 
@@ -16,12 +16,17 @@ COMPLETE = {
 }
 
 
+def RabbitConfig(url: str, user: str, password: str, retry_interval: timedelta) -> connection.RabbitConfig:
+    """Der erwartete Zugang; die Klasse selbst nimmt nur benannte Angaben."""
+    return connection.RabbitConfig(url=url, user=user, password=password, retry_interval=retry_interval)
+
+
 def test_tc_003_003_given_every_setting_when_reading_then_values() -> None:
     # given
     settings = Settings(COMPLETE)
 
     # when
-    config = RabbitConfig.from_settings(settings)
+    config = connection.RabbitConfig.from_settings(settings)
 
     # then
     settings.check()
@@ -53,7 +58,7 @@ def test_tc_003_003_given_wrong_settings_when_checking_then_every_variable_is_na
 ) -> None:
     # given
     settings = Settings({name: value for name, value in (COMPLETE | changed).items() if value is not None})
-    RabbitConfig.from_settings(settings)
+    connection.RabbitConfig.from_settings(settings)
 
     # when
     result = result_of(settings.check)

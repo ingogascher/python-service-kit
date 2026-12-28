@@ -3,9 +3,9 @@
 from datetime import datetime
 
 from pydantic import AwareDatetime, BaseModel
-from sqlalchemy import DateTime
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from python_service_kit.database import UtcDateTime
 from python_service_kit.repository import Repository
 
 
@@ -19,7 +19,7 @@ class NoteRow(Base):
     __tablename__ = "note"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    version: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[datetime | None] = mapped_column(UtcDateTime)
     title: Mapped[str | None]
 
 

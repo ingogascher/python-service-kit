@@ -9,12 +9,12 @@ import logging
 import re
 import time
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
 from threading import Lock
 from typing import Self
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from pydantic import BaseModel
 
 from python_service_kit.jwks import JwksSource, KeyFetchError, KeySource
 
@@ -48,8 +48,7 @@ class KeysUnavailable(Exception):
     """Kein Schlüssel des Auth-Service ist bekannt: das Token ist nicht prüfbar, nicht abgelehnt."""
 
 
-@dataclass(frozen=True)
-class User:
+class User(BaseModel, frozen=True):
     """Die stabile Kennung, an der andere Daten hängen, Name zur Anzeige, Rolle und Sitzung."""
 
     id: str

@@ -8,7 +8,6 @@ nennt die Stelle.
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
@@ -16,6 +15,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
+from pydantic import BaseModel
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -27,8 +27,7 @@ class ContractViolation(AssertionError):
     """Etwas folgt dem Vertrag nicht, oder der Vertrag kennt es nicht."""
 
 
-@dataclass(frozen=True)
-class Sample:
+class Sample(BaseModel, frozen=True):
     """Ein Beispiel oder Gegenbeispiel eines Events.
 
     `accepted`: Der Empfänger verarbeitet es; so auch ein Gegenbeispiel, das nur ein unbekanntes Feld zu viel
@@ -86,8 +85,12 @@ class Contracts:
             raise ContractViolation(
                 f"event {event}: the contract has no {'counter' if examples else ''}examples"
             )
-        return [Sample(path.read_bytes(), accepted=True) for path in examples] + [
-            Sample(path.read_bytes(), self._only_unknown_fields(schema, path), path.stem.removeprefix(prefix))
+        return [Sample(body=path.read_bytes(), accepted=True) for path in examples] + [
+            Sample(
+                body=path.read_bytes(),
+                accepted=self._only_unknown_fields(schema, path),
+                reason=path.stem.removeprefix(prefix),
+            )
             for path in counterexamples
         ]
 

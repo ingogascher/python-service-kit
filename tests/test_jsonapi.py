@@ -4,7 +4,7 @@ import logging
 from collections.abc import Iterator
 from typing import Annotated, Self
 
-import psycopg
+import psycopg  # noqa: TID251 — Beispiel einer fremden Ausnahme, keine Datenbank
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse

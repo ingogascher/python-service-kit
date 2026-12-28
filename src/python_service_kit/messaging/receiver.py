@@ -216,7 +216,11 @@ def _delivery(
         error = Unreadable("timestamp of the message: out of range")
     attempt = _attempt(queue, properties.headers or {})
     delivery = Delivery(
-        str(properties.message_id or ""), str(properties.type or event), occurred_at, attempt, body
+        id=str(properties.message_id or ""),
+        name=str(properties.type or event),
+        occurred_at=occurred_at,
+        attempt=attempt,
+        body=body,
     )
     return delivery, error
 

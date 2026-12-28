@@ -1,16 +1,17 @@
 """Die gängigen Befehle der Basisklasse aller Repositories (049 S-015)."""
 
 from collections.abc import Callable
+from contextlib import closing
 from datetime import UTC, datetime
 
 import pytest
 from _pytest.mark import ParameterSet
-from sqlalchemy import NullPool, create_engine
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.orm import Session
 
-from tests.database_support import DATABASES, empty, ids_and_titles
-from tests.notes_store import Base, NoteRow, Notes, StoredNote
+from python_service_kit.database import open_database
+from tests.database_support import DATABASES, create_notes, empty, ids_and_titles
+from tests.notes_store import Notes, StoredNote
 from tests.support import result_of
 
 VERSION = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -59,13 +60,10 @@ def test_tc_049_014_given_three_notes_when_using_an_inherited_command_then_its_a
 ) -> None:
     # given
     with empty(database) as url:
-        engine = create_engine(url, poolclass=NullPool)
-        Base.metadata.create_all(engine)
-        with Session(engine) as session, session.begin():
-            session.add_all([NoteRow(**note.model_dump()) for note in (THIRD, FIRST, SECOND)])
+        create_notes(url, THIRD, FIRST, SECOND)
 
         # when
-        with Session(engine) as session:
+        with closing(open_database(url)) as opened, opened.transaction() as session:
             result = result_of(lambda: command(Notes(session)))
             end(session)
 

@@ -3,8 +3,9 @@
 import ast
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from python_service_kit.overview.errors import OverviewError
 from python_service_kit.overview.project import files
@@ -14,8 +15,7 @@ DATA_MARKER = "# overview:data"
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
-@dataclass(frozen=True)
-class Module:
+class Module(BaseModel, frozen=True, arbitrary_types_allowed=True):
     """Ein Modul des Service unter seinem Importnamen."""
 
     name: str
@@ -59,7 +59,7 @@ def read_modules(source_root: Path) -> dict[str, Module]:
         parts = file.relative_to(source_root).with_suffix("").parts
         is_package = parts[-1] == "__init__"
         name = ".".join(parts[:-1] if is_package else parts)
-        modules[name] = Module(name, is_package, tuple(text.splitlines()), tree)
+        modules[name] = Module(name=name, is_package=is_package, lines=tuple(text.splitlines()), tree=tree)
     return modules
 
 
@@ -134,8 +134,7 @@ def _assigned_names(statement: ast.Assign | ast.AnnAssign) -> list[str]:
     return [target.id for target in targets if isinstance(target, ast.Name)]
 
 
-@dataclass(frozen=True)
-class DataObject:
+class DataObject(BaseModel, frozen=True):
     """Eine mit `# overview:data` markierte Klasse und ihre Felder (Name, Typ)."""
 
     name: str
@@ -145,7 +144,7 @@ class DataObject:
 def data_objects(module: Module) -> list[DataObject]:
     """Die Klassen des Moduls, unmittelbar über denen (samt Dekoratoren) die Markierung steht."""
     return [
-        DataObject(node.name, _annotated_fields(node))
+        DataObject(name=node.name, fields=_annotated_fields(node))
         for node in module.tree.body
         if isinstance(node, ast.ClassDef) and _is_marked(module, node)
     ]

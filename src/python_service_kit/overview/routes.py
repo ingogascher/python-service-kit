@@ -4,7 +4,6 @@ import importlib
 import inspect
 import sys
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -12,6 +11,7 @@ from unittest.mock import MagicMock
 from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import iter_route_contexts
+from pydantic import BaseModel
 
 from python_service_kit.fastapi import RequiredRoles, current_user
 from python_service_kit.overview.errors import OverviewError
@@ -22,8 +22,7 @@ SIGNED_IN = "angemeldet"
 NO_OWN_CHECK = "ohne eigene Prüfung"
 
 
-@dataclass(frozen=True)
-class Route:
+class Route(BaseModel, frozen=True):
     """Ein Weg: Methode, vollständiger Pfad, Zugang und das Modul, in dem seine Funktion steht."""
 
     method: str
@@ -39,7 +38,12 @@ def read_routes(source_root: Path, app: str) -> list[Route]:
     """
     _make_importable(source_root)
     return [
-        Route(method, context.path_format, _access(context), context.endpoint.__module__)
+        Route(
+            method=method,
+            path=context.path_format,
+            access=_access(context),
+            module=context.endpoint.__module__,
+        )
         for context in iter_route_contexts(_load_app(app).routes)
         if context.methods and context.path_format and context.path_format != HEALTH_PATH
         for method in _own_methods(context.methods)

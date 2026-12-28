@@ -3,11 +3,11 @@
 Der Service hinterlegt seine `TokenVerifier` beim Einrichten der App in `app.state.verifier`.
 """
 
-from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
 
 from python_service_kit.auth import InvalidToken, KeysUnavailable, TokenVerifier, User
 
@@ -31,8 +31,7 @@ def current_user(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "token keys unavailable") from error
 
 
-@dataclass(frozen=True)
-class RequiredRoles:
+class RequiredRoles(BaseModel, frozen=True):
     """Die Abhängigkeit, die `require_roles` liefert; die Übersicht liest ihre Rollen."""
 
     roles: tuple[str, ...]
@@ -46,4 +45,4 @@ class RequiredRoles:
 
 def require_roles(*roles: str) -> RequiredRoles:
     """FastAPI-Abhängigkeit für einen Weg nur für diese Rollen; liefert den Benutzer, sonst 403."""
-    return RequiredRoles(roles)
+    return RequiredRoles(roles=roles)

@@ -1,168 +1,207 @@
-"""PostgreSQL eines Service (Zusatz `[database]`): Verbindungen, Gesundheit, Migrationen, neuester Stand."""
+"""Datenbank eines Service (Zusatz `[database]`): Verbindungen, Gesundheit, Zeitpunkte und Migrationen.
 
-import re
-from collections.abc import Mapping
-from contextlib import closing
-from datetime import timedelta
+Welche Datenbank es ist, sagt allein die Adresse; ihren Treiber bringt der Service mit.
+"""
+
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import Future
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache, partial
 from pathlib import Path
-from queue import Empty, SimpleQueue
-from select import POLLIN, poll
 from threading import Thread
 from typing import Any
 
-import psycopg
-from psycopg import sql
-from psycopg.pq import ExecStatus
-from psycopg_pool import ConnectionPool
+import sqlalchemy
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.runtime.migration import RevisionStep
+from sqlalchemy import DateTime, Dialect, Engine, NullPool, QueuePool, TypeDecorator, event
+from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.exc import DisconnectionError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as NoFreeConnection
+from sqlalchemy.orm import Session
 
-from python_service_kit.migrations import by_number
+from python_service_kit.migrations import BrokenChain, read_chain
 
-type Connection = psycopg.Connection[tuple[Any, ...]]
-type Pool = ConnectionPool[Connection]
+# Die laufende Transaktion: Ein Ablauf reicht sie an Repositories und `outbox.add` weiter.
+type Transaction = Session
 
 PING_TIMEOUT = timedelta(seconds=4)
-# So lange versucht der Pool von selbst, wieder zu verbinden; danach beginnt die nächste Anfrage neu. Ohne
-# Grenze wächst die Pause zwischen zwei Versuchen: Nach langem Ausfall bliebe der Pool minutenlang getrennt.
-_RECONNECT_TIMEOUT = timedelta(seconds=4)
-# Bricht die Leitung ab, endet auch eine laufende Abfrage nach wenigen Sekunden statt nach Minuten.
-_IN_TIME = {
-    "connect_timeout": int(PING_TIMEOUT.total_seconds()),
-    "tcp_user_timeout": 10_000,
-    "keepalives_idle": 5,
-    "keepalives_interval": 5,
-    "keepalives_count": 2,
-}
-# Zwei gleichzeitig startende Instanzen wenden eine Migration nicht doppelt an.
-_MIGRATION_LOCK = 3700037
-# Rümpfe von Funktionen ($$ … $$) und Kommentare: Dort beendet BEGIN oder END keine Transaktion.
-_NO_STATEMENT = re.compile(r"\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/", re.DOTALL)
-_TRANSACTION = re.compile(
-    r"(?:^|;)\s*(?:BEGIN|START\s+TRANSACTION|COMMIT|END|ROLLBACK|ABORT)\b(?!\s+TO\b)", re.IGNORECASE
-)
-_BOOKKEEPING = """
-CREATE TABLE IF NOT EXISTS schema_migrations (
-    name text PRIMARY KEY,
-    applied_at timestamptz NOT NULL DEFAULT now()
-)
-"""
+# Womit eine Anfrage scheitert, solange die Datenbank nicht antwortet.
+UNAVAILABLE = (OperationalError, NoFreeConnection)
 
 
 class MigrationFailed(Exception):
-    """Eine Migration ist gescheitert; die Meldung nennt ihre Datei."""
+    """Eine Migration ist gescheitert; die Meldung nennt sie."""
 
 
-def open_pool(url: str, max_size: int = 10) -> Pool:
-    """Verbindungen zur Datenbank; öffnet sie im Hintergrund, der Service startet auch ohne Datenbank."""
-    return ConnectionPool(
+class UtcDateTime(TypeDecorator[datetime]):
+    """Ein Zeitpunkt, immer in UTC: Nicht jede Datenbank merkt sich die Zeitzone.
+
+    In einer Migration steht dafür `sa.DateTime(timezone=True)`.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        """Nimmt nur Zeitpunkte mit Zeitzone."""
+        if value is not None and value.tzinfo is None:
+            raise ValueError("a point in time needs a time zone")
+        return None if value is None else value.astimezone(UTC)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        """Ohne Zeitzone gespeichert heißt: in UTC."""
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+class Database:
+    """Die Verbindungen eines Service zu seiner Datenbank, siehe `open_database`."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    @contextmanager
+    def transaction(self) -> Iterator[Transaction]:
+        """Eine Transaktion für Repositories und Events: am Ende bestätigt, bei einer Ausnahme verworfen."""
+        with Session(self._engine) as session, session.begin():
+            yield session
+
+    def close(self) -> None:
+        """Schließt alle freien Verbindungen."""
+        self._engine.dispose()
+
+
+def open_database(url: str, max_size: int = 10) -> Database:
+    """Höchstens `max_size` Verbindungen; keine entsteht vor der ersten Anfrage, der Service startet auch ohne
+    Datenbank.
+
+    Vor jeder Ausgabe wird eine Verbindung gefragt. Antwortet sie nicht, ersetzt sie eine neue, und antwortet
+    auch die nicht, scheitert die Anfrage mit einem Fehler aus `UNAVAILABLE`.
+    """
+    # Über das Modul aufgerufen: So misst OpenTelemetry die Abfragen auch, wenn es später dazukommt.
+    engine = sqlalchemy.create_engine(
         url,
-        min_size=1,
-        max_size=max_size,
-        timeout=PING_TIMEOUT.total_seconds(),
-        reconnect_timeout=_RECONNECT_TIMEOUT.total_seconds(),
-        kwargs=_IN_TIME,
-        check=_check,
-        open=True,
+        poolclass=QueuePool,
+        pool_size=max_size,
+        max_overflow=0,
+        pool_timeout=PING_TIMEOUT.total_seconds(),
     )
+    event.listen(engine, "do_connect", _connect_in_time)
+    event.listen(engine, "checkout", partial(_check, engine.dialect))
+    return Database(engine)
 
 
 def answers(url: str) -> bool:
     """Ob die Datenbank innerhalb von `PING_TIMEOUT` antwortet, geprüft mit einer eigenen, frischen
     Verbindung.
+    """
+    dialect, arguments, options = _way_to(url)
+    try:
+        _connect(dialect, arguments, options).close()
+    except dialect.loaded_dbapi.Error:
+        return False
+    return True
+
+
+@lru_cache
+def _way_to(url: str) -> tuple[Dialect, Sequence[Any], Mapping[str, Any]]:
+    """Womit man sich an dieser Adresse verbindet."""
+    engine = sqlalchemy.create_engine(url, poolclass=NullPool)
+    return engine.dialect, *engine.dialect.create_connect_args(engine.url)
+
+
+def _connect_in_time(
+    dialect: Dialect, _: object, arguments: list[Any], options: dict[str, Any]
+) -> DBAPIConnection:
+    return _connect(dialect, arguments, options)
+
+
+def _connect(dialect: Dialect, arguments: Sequence[Any], options: Mapping[str, Any]) -> DBAPIConnection:
+    """Eine neue Verbindung, die innerhalb von `PING_TIMEOUT` geantwortet hat."""
+    opened: list[DBAPIConnection] = []
+
+    def connect_and_ask() -> None:
+        opened.append(dialect.connect(*arguments, **options))
+        dialect.do_ping(opened[0])
+
+    def discard() -> None:
+        for connection in opened:
+            connection.close()
+
+    try:
+        _in_time(connect_and_ask, discard)
+    except TimeoutError as error:
+        raise dialect.loaded_dbapi.OperationalError("the database does not answer") from error
+    except dialect.loaded_dbapi.Error:
+        discard()
+        raise
+    # Alles gehört in eine Transaktion, auch Tabellen und Zwischenstände: nicht bei jedem Treiber die Vorgabe.
+    opened[0].autocommit = False
+    return opened[0]
+
+
+def _check(dialect: Dialect, connection: DBAPIConnection, *_: object) -> None:
+    """Vor jeder Ausgabe; auf den Fehler hin baut der Pool die Verbindung neu auf."""
+    try:
+        _in_time(lambda: dialect.do_ping(connection))
+    except (TimeoutError, dialect.loaded_dbapi.Error) as error:
+        raise DisconnectionError("the database does not answer") from error
+
+
+def _in_time(action: Callable[[], object], give_up: Callable[[], None] = lambda: None) -> None:
+    """Führt die Aktion höchstens `PING_TIMEOUT` lang aus, sonst `TimeoutError`.
 
     Der eigene Thread begrenzt auch, was sich nicht abbrechen lässt, etwa eine hängende Namensauflösung.
+    `give_up` räumt auf, sobald die Zeit um ist, und noch einmal, wenn die Aktion doch noch endet.
     """
-    answer: SimpleQueue[bool] = SimpleQueue()
-    Thread(target=lambda: answer.put(_replies(url)), name="database-ping", daemon=True).start()
+    outcome: Future[None] = Future()
+
+    def run() -> None:
+        try:
+            action()
+        except Exception as error:  # noqa: BLE001 — der Aufrufer bekommt ihn
+            outcome.set_exception(error)
+        else:
+            outcome.set_result(None)
+
+    Thread(target=run, name="database-ping", daemon=True).start()
     try:
-        return answer.get(timeout=PING_TIMEOUT.total_seconds())
-    except Empty:
-        return False
-
-
-def _replies(url: str) -> bool:
-    try:
-        connection = psycopg.connect(url, autocommit=True, connect_timeout=int(PING_TIMEOUT.total_seconds()))
-        with closing(connection):
-            return _replies_in_time(connection)
-    except psycopg.Error:
-        return False
-
-
-def _check(connection: Connection) -> None:
-    """Der Pool fragt so vor jeder Ausgabe; eine verstummte Verbindung ersetzt er."""
-    if not _replies_in_time(connection):
-        raise psycopg.OperationalError("the database does not answer")
-
-
-def _replies_in_time(connection: Connection) -> bool:
-    """Fragt ohne `execute`: Das wartete auf eine verstummte Datenbank ohne Ende."""
-    server, ready = connection.pgconn, poll()
-    ready.register(server.socket, POLLIN)
-    server.send_query(b"SELECT 1")
-    replies = False
-    while True:
-        while server.is_busy():
-            if not ready.poll(PING_TIMEOUT.total_seconds() * 1000):
-                return False
-            server.consume_input()
-        result = server.get_result()
-        if result is None:
-            return replies
-        replies = result.status == ExecStatus.TUPLES_OK
+        outcome.result(PING_TIMEOUT.total_seconds())
+    except TimeoutError:
+        give_up()
+        outcome.add_done_callback(lambda _: give_up())
+        raise
 
 
 def migrate(url: str, directory: Path) -> list[str]:
-    """Wendet jede neue Datei `*.sql` in der Reihenfolge ihrer Nummer an und nennt die angewandten."""
-    applied = []
-    with psycopg.connect(url, autocommit=True) as connection:
-        connection.execute("SELECT pg_advisory_lock(%s)", (_MIGRATION_LOCK,))
-        connection.execute(_BOOKKEEPING)
-        done = {name for (name,) in connection.execute("SELECT name FROM schema_migrations")}
-        for path in sorted(directory.glob("*.sql"), key=by_number):
-            if path.name not in done:
-                _apply(connection, path)
-                applied.append(path.name)
-    return applied
+    """Wendet jede neue Migration von Alembic aus dem Verzeichnis an und nennt die angewandten.
 
-
-def _ends_transaction(statements: str) -> bool:
-    """Ob die Datei selbst eine Transaktion steuert; im Rumpf einer Funktion und in Kommentaren zählt es
-    nicht.
+    Die Reihenfolge folgt der Kette (`down_revision`), je Migration eine Transaktion.
     """
-    return _TRANSACTION.search(_NO_STATEMENT.sub(" ", statements)) is not None
-
-
-def _apply(connection: Connection, path: Path) -> None:
-    """Eine Datei und ihr Eintrag in einer Transaktion."""
-    if _ends_transaction(path.read_text(encoding="utf-8")):
-        raise MigrationFailed(f"migration {path.name} not applied: it must not begin or end a transaction")
     try:
-        with connection.transaction():
-            connection.execute(path.read_bytes())
-            connection.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (path.name,))
-    except psycopg.Error as error:
-        raise MigrationFailed(f"migration {path.name} failed: {error}") from error
+        chain = read_chain(directory)
+    except BrokenChain as error:
+        raise MigrationFailed(str(error)) from error
+    engine = sqlalchemy.create_engine(url, poolclass=NullPool)
+    event.listen(engine, "do_connect", _connect_in_time)
+    begun: list[str] = []
 
+    def steps(applied: Sequence[str], _: MigrationContext) -> Iterator[RevisionStep]:
+        for step in chain.steps_after(applied):
+            begun.append(step.revision.revision)
+            yield step
 
-def keep_newest(
-    connection: Connection, table: str, key: str, version: str, row: Mapping[str, object]
-) -> bool:
-    """Speichert die Zeile, wenn unter ihrem Schlüssel keine neuere steht; ob sie gespeichert wurde.
-
-    `key` und `version` sind Spalten der Zeile, auf `key` liegt ein eindeutiger Index. Doppelte, verspätete
-    und vertauschte Events schaden so nicht; ein gleich alter Stand wird übernommen.
-    """
-    columns = [sql.Identifier(name) for name in row]
-    statement = sql.SQL(
-        "INSERT INTO {table} AS kept ({columns}) VALUES ({values}) ON CONFLICT ({key})"
-        " DO UPDATE SET {updates} WHERE kept.{version} IS NULL"
-        " OR kept.{version} <= excluded.{version}"
-    ).format(
-        table=sql.Identifier(*table.split(".")),
-        columns=sql.SQL(", ").join(columns),
-        values=sql.SQL(", ").join(sql.Placeholder() * len(columns)),
-        key=sql.Identifier(key),
-        version=sql.Identifier(version),
-        updates=sql.SQL(", ").join(sql.SQL("{0} = excluded.{0}").format(column) for column in columns),
-    )
-    return connection.execute(statement, list(row.values())).rowcount == 1
+    with engine.connect() as connection:
+        context = MigrationContext.configure(
+            connection, opts={"fn": steps, "transactional_ddl": True, "transaction_per_migration": True}
+        )
+        try:
+            with Operations.context(context):
+                context.run_migrations()
+        except (SQLAlchemyError, BrokenChain) as error:
+            raise MigrationFailed(f"migration {begun[-1] if begun else 'chain'} failed: {error}") from error
+    return begun

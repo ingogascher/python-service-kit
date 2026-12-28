@@ -5,29 +5,30 @@ import logging
 import os
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event as Flag
 from typing import Any
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from opentelemetry import trace
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import BaseModel
 from pydantic_core import core_schema
+from sqlalchemy import MetaData, NullPool, Table, create_engine, select
 
 from python_service_kit import jsonapi
-from python_service_kit.database import migrate, open_pool
-from python_service_kit.messaging import outbox
-from python_service_kit.messaging.events import Delivery, Event, Handler, new_event, typed
+from python_service_kit.database import migrate, open_database
+from python_service_kit.messaging import events, outbox
+from python_service_kit.messaging.events import Event, Handler, new_event, typed
 from python_service_kit.messaging.receiver import Receiver
+from tests import database_support
 from tests.broker_support import (
     DEAD_LETTERS,
     EVENT,
@@ -45,8 +46,8 @@ from tests.broker_support import (
     take,
     wait_until,
 )
-from tests.database_support import empty_database, rows
 from tests.notes_service import MIGRATIONS, NoteChanged, create_app
+from tests.notes_store import NoteRow, Notes, StoredNote
 from tests.support import result_of
 
 pytestmark = pytest.mark.broker
@@ -59,7 +60,8 @@ BODY = json.dumps(
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 TRACE = {"traceparent": f"00-{TRACE_ID}-00f067aa0ba902b7-01"}
 PYTHON_FIELDS = set(vars(logging.makeLogRecord({})))
-WAITING = "SELECT name FROM event_outbox ORDER BY position"
+WAITING = "names of the waiting events"
+NOTE_IDS = "SELECT id FROM note"
 
 
 @pytest.fixture(autouse=True)
@@ -75,17 +77,29 @@ def spans() -> Iterator[InMemorySpanExporter]:
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
-    PsycopgInstrumentor().instrument()
+    SQLAlchemyInstrumentor().instrument()
     yield exporter
-    PsycopgInstrumentor().uninstrument()
+    SQLAlchemyInstrumentor().uninstrument()
 
 
 @pytest.fixture
-def url() -> Iterator[str]:
+def url(url: str) -> str:
     """Eine Datenbank mit Notizen und Outbox."""
-    with empty_database() as address:
-        migrate(address, MIGRATIONS)
-        yield address
+    migrate(url, MIGRATIONS)
+    return url
+
+
+def Delivery(id: str, name: str, occurred_at: datetime | None, attempt: int, body: bytes) -> events.Delivery:
+    """Die erwartete Zustellung; die Klasse selbst nimmt nur benannte Angaben."""
+    return events.Delivery(id=id, name=name, occurred_at=occurred_at, attempt=attempt, body=body)
+
+
+def rows(url: str, asked: str) -> list[tuple[Any, ...]]:
+    """Was gespeichert ist: die Namen der wartenden Events (`WAITING`) oder die Kennungen der Notizen."""
+    if asked == NOTE_IDS:
+        return database_support.rows(url, select(NoteRow.id))
+    waiting = Table("event_outbox", MetaData(), autoload_with=create_engine(url, poolclass=NullPool))
+    return database_support.rows(url, select(waiting.c.name).order_by(waiting.c.position))
 
 
 @contextmanager
@@ -102,21 +116,21 @@ def receiving(handler: Handler, broker: str | None = None) -> Iterator[None]:
 @contextmanager
 def sending(url: str, broker: str | None = None, **changes: Any) -> Iterator[None]:
     """Der Sender läuft, solange der Block dauert."""
-    pool = open_pool(url)
-    sender = outbox.OutboxSender(pool, config_of(SENDER, broker, **changes))
+    database = open_database(url)
+    sender = outbox.OutboxSender(database, config_of(SENDER, broker, **changes))
     sender.start()
     try:
         yield
     finally:
         sender.stop()
-        pool.close()
+        database.close()
 
 
-def store(url: str, *events: Event) -> None:
+def store(url: str, *new: Event) -> None:
     """Speichert die Events in einer bestätigten Transaktion."""
-    with psycopg.connect(url) as connection:
-        for event in events:
-            outbox.add(connection, event)
+    with closing(open_database(url)) as database, database.transaction() as session:
+        for event in new:
+            outbox.add(session, event)
 
 
 def numbered(number: int) -> Event:
@@ -176,14 +190,13 @@ def test_tc_003_008_given_a_change_with_event_when_the_transaction_ends_then_bot
     url: str, committed: bool
 ) -> None:
     # given
-    received: list[Delivery] = []
-    connection = psycopg.connect(url)
-    connection.execute("INSERT INTO note VALUES ('n1', now(), 'Milk')")
-    outbox.add(connection, numbered(1))
+    received: list[events.Delivery] = []
+    with closing(open_database(url)) as database, database.transaction() as session:
+        Notes(session).save(StoredNote(id="n1", version=datetime.now(UTC), title="Milk"))
+        outbox.add(session, numbered(1))
 
-    # when
-    connection.commit() if committed else connection.rollback()
-    connection.close()
+        # when
+        session.commit() if committed else session.rollback()
 
     # then
     store(url, numbered(2))
@@ -295,7 +308,9 @@ def test_tc_003_011_given_more_than_one_batch_when_sending_then_without_a_pause(
 
 def test_tc_003_012_given_an_event_when_sending_then_the_agreed_message(url: str) -> None:
     # given
-    event = Event(numbered(1).id, EVENT, datetime(2026, 1, 1, tzinfo=UTC), BODY, TRACE)
+    event = Event(
+        id=numbered(1).id, name=EVENT, occurred_at=datetime(2026, 1, 1, tzinfo=UTC), body=BODY, trace=TRACE
+    )
     store(url, event)
 
     # when
@@ -321,7 +336,7 @@ def test_tc_003_012_given_an_event_when_sending_then_the_agreed_message(url: str
 
 def test_tc_003_012_given_a_message_of_the_go_kit_when_receiving_then_everything_arrives() -> None:
     # given
-    received: list[Delivery] = []
+    received: list[events.Delivery] = []
 
     # when
     with receiving(received.append):
@@ -348,7 +363,7 @@ def test_tc_003_012_given_a_message_of_the_go_kit_when_receiving_then_everything
 
 def test_tc_003_013_given_an_accepted_event_when_processing_succeeds_then_done() -> None:
     # given
-    received: list[Delivery] = []
+    received: list[events.Delivery] = []
 
     # when
     with receiving(received.append):
@@ -363,10 +378,10 @@ def test_tc_003_013_given_an_accepted_event_when_processing_succeeds_then_done()
 def test_tc_003_013_given_an_accepted_event_when_the_connection_ends_meanwhile_then_it_comes_again() -> None:
     # given
     proxy, address = proxied()
-    received: list[Delivery] = []
+    received: list[events.Delivery] = []
     working, go_on = Flag(), Flag()
 
-    def work(delivery: Delivery) -> None:
+    def work(delivery: events.Delivery) -> None:
         received.append(delivery)
         working.set()
         go_on.wait(20)
@@ -390,7 +405,7 @@ def test_tc_003_013_given_an_accepted_event_when_the_connection_ends_meanwhile_t
 def failing(times: int, seen: list[tuple[int, str, bytes, str]]) -> Handler:
     """Scheitert so oft und merkt sich je Versuch Nummer, Kennung, Inhalt und Trace."""
 
-    def handle(delivery: Delivery) -> None:
+    def handle(delivery: events.Delivery) -> None:
         context = trace.get_current_span().get_span_context()
         seen.append((delivery.attempt, delivery.id, delivery.body, f"{context.trace_id:032x}"))
         if len(seen) <= times:
@@ -445,7 +460,7 @@ def test_tc_003_014_given_no_way_to_wait_when_work_fails_then_dead_letter_and_no
     # given
     received: list[str] = []
 
-    def handle(delivery: Delivery) -> None:
+    def handle(delivery: events.Delivery) -> None:
         received.append(delivery.id)
         if delivery.id == "bad":
             raise RuntimeError("cannot store")
@@ -506,7 +521,7 @@ def test_tc_003_016_given_a_time_out_of_range_when_the_event_arrives_then_at_onc
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
-    received: list[Delivery] = []
+    received: list[events.Delivery] = []
 
     # when
     with receiving(received.append):
@@ -549,7 +564,7 @@ def test_tc_003_018_given_a_receiving_service_when_the_connection_breaks_then_an
 ) -> None:
     # given
     proxy, address = proxied()
-    received: list[Delivery] = []
+    received: list[events.Delivery] = []
     app = create_app(environment(url, address))
     with receiving(received.append, address), TestClient(app) as client:
         publish(BODY, "before")
@@ -575,7 +590,7 @@ def test_tc_003_018_given_an_event_in_process_when_the_connection_breaks_then_th
     proxy, address = proxied()
     begun, cut = Flag(), Flag()
 
-    def wait_for_the_break(_: Delivery) -> None:
+    def wait_for_the_break(_: events.Delivery) -> None:
         begun.set()
         cut.wait(10)
 
