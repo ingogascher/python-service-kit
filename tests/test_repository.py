@@ -54,6 +54,12 @@ def example(
             None,
             [REPLACED, SECOND, THIRD, FOURTH],
         ),
+        example(
+            "save several, a new key twice",
+            lambda notes: notes.save_all([StoredNote(id="n4", title="old"), FOURTH]),
+            None,
+            [*ALL, FOURTH],
+        ),
         example("save, rolled back", lambda notes: notes.save(FOURTH), None, ALL, Session.rollback),
         example("delete", lambda notes: notes.delete("n1"), True, [SECOND, THIRD]),
         example("delete, unknown", lambda notes: notes.delete("n9"), False, ALL),

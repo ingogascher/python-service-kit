@@ -31,6 +31,9 @@ def test_tc_049_015_given_a_stored_event_when_storing_it_again_then_the_log_name
     line = logged(error)
     assert "IntegrityError" in line
     assert SECRET not in line
+    assert str(event.id) not in line
+    # Diesen Text schreibt OpenTelemetry in den Trace.
+    assert str(event.id) not in str(error.orig)
 
 
 def store(url: str, event: Event) -> None:
