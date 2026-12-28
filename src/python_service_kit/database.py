@@ -17,7 +17,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.runtime.migration import RevisionStep
 from sqlalchemy import DateTime, Dialect, Engine, NullPool, QueuePool, TypeDecorator, event
-from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
 from sqlalchemy.exc import DisconnectionError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as NoFreeConnection
 from sqlalchemy.orm import Session
@@ -88,7 +88,7 @@ def open_database(url: str, max_size: int = 10) -> Database:
     Vor jeder Ausgabe wird eine Verbindung gefragt. Antwortet sie nicht, ersetzt sie eine neue, und antwortet
     auch die nicht, scheitert die Anfrage mit einem Fehler aus `UNAVAILABLE`.
 
-    Der Text eines Fehlers nennt die Werte der Abfrage nicht: Er steht im Log.
+    Der Text eines Fehlers nennt die Werte der Abfrage nicht: Er steht im Log und im Trace.
     """
     # Über das Modul aufgerufen: So misst OpenTelemetry die Abfragen auch, wenn es später dazukommt.
     engine = sqlalchemy.create_engine(
@@ -99,6 +99,7 @@ def open_database(url: str, max_size: int = 10) -> Database:
         pool_timeout=PING_TIMEOUT.total_seconds(),
         hide_parameters=True,
     )
+    _hide_values(engine)
     event.listen(engine, "do_connect", _connect_in_time)
     event.listen(engine, "checkout", partial(_check, engine.dialect))
     return Database(engine)
@@ -114,6 +115,18 @@ def answers(url: str) -> bool:
     except dialect.loaded_dbapi.Error:
         return False
     return True
+
+
+def _hide_values(engine: Engine) -> None:
+    """Von jedem Fehlertext bleibt die erste Zeile: Welche Werte es waren, nennt die Datenbank darunter."""
+
+    def shorten(context: ExceptionContext) -> None:
+        for error in (context.original_exception, context.sqlalchemy_exception):
+            if error is not None:
+                error.args = (str(error.args[0]).partition("\n")[0],) if error.args else ()
+
+    # Zuerst, vor OpenTelemetry: Es schreibt den Text des ursprünglichen Fehlers in den Trace.
+    event.listen(engine, "handle_error", shorten, insert=True)
 
 
 @lru_cache
@@ -196,6 +209,7 @@ def migrate(url: str, directory: Path) -> list[str]:
     except BrokenChain as error:
         raise MigrationFailed(str(error)) from error
     engine = sqlalchemy.create_engine(url, poolclass=NullPool, hide_parameters=True)
+    _hide_values(engine)
     event.listen(engine, "do_connect", _connect_in_time)
     begun: list[str] = []
 

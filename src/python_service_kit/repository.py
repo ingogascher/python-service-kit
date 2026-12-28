@@ -82,6 +82,8 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
                 row = rows.get(values[key]) or self.table()
                 _write(row, values)
                 self._session.add(row)
+                if values[key] is not None:
+                    rows[values[key]] = row
             self._session.flush()
 
     def keep_newest(self, model: Model) -> bool:
