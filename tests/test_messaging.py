@@ -28,7 +28,6 @@ from python_service_kit.database import migrate, open_database
 from python_service_kit.messaging import events, outbox
 from python_service_kit.messaging.events import Event, Handler, new_event, typed
 from python_service_kit.messaging.receiver import Receiver
-from tests import database_support
 from tests.broker_support import (
     DEAD_LETTERS,
     EVENT,
@@ -46,6 +45,7 @@ from tests.broker_support import (
     take,
     wait_until,
 )
+from tests.database_support import rows
 from tests.notes_service import MIGRATIONS, NoteChanged, create_app
 from tests.notes_store import NoteRow, Notes, StoredNote
 from tests.support import result_of
@@ -60,8 +60,6 @@ BODY = json.dumps(
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 TRACE = {"traceparent": f"00-{TRACE_ID}-00f067aa0ba902b7-01"}
 PYTHON_FIELDS = set(vars(logging.makeLogRecord({})))
-WAITING = "names of the waiting events"
-NOTE_IDS = "SELECT id FROM note"
 
 
 @pytest.fixture(autouse=True)
@@ -89,17 +87,10 @@ def url(url: str) -> str:
     return url
 
 
-def Delivery(id: str, name: str, occurred_at: datetime | None, attempt: int, body: bytes) -> events.Delivery:
-    """Die erwartete Zustellung; die Klasse selbst nimmt nur benannte Angaben."""
-    return events.Delivery(id=id, name=name, occurred_at=occurred_at, attempt=attempt, body=body)
-
-
-def rows(url: str, asked: str) -> list[tuple[Any, ...]]:
-    """Was gespeichert ist: die Namen der wartenden Events (`WAITING`) oder die Kennungen der Notizen."""
-    if asked == NOTE_IDS:
-        return database_support.rows(url, select(NoteRow.id))
+def names_of_waiting(url: str) -> list[tuple[Any, ...]]:
+    """Die Namen der wartenden Events in ihrer Reihenfolge."""
     waiting = Table("event_outbox", MetaData(), autoload_with=create_engine(url, poolclass=NullPool))
-    return database_support.rows(url, select(waiting.c.name).order_by(waiting.c.position))
+    return rows(url, select(waiting.c.name).order_by(waiting.c.position))
 
 
 @contextmanager
@@ -203,7 +194,7 @@ def test_tc_003_008_given_a_change_with_event_when_the_transaction_ends_then_bot
     with receiving(received.append), sending(url):
         assert wait_until(lambda: any(json.loads(delivery.body) == {"number": 2} for delivery in received))
     assert [json.loads(delivery.body)["number"] for delivery in received] == ([1, 2] if committed else [2])
-    assert rows(url, "SELECT id FROM note") == ([("n1",)] if committed else [])
+    assert rows(url, select(NoteRow.id)) == ([("n1",)] if committed else [])
 
 
 def test_tc_003_009_given_an_outage_and_a_restart_when_rabbitmq_is_back_then_all_arrive_in_order(
@@ -214,11 +205,11 @@ def test_tc_003_009_given_an_outage_and_a_restart_when_rabbitmq_is_back_then_all
     with sending(url, address):
         store(url, *map(numbered, (1, 2, 3)))
     with sending(url, address):
-        waiting = len(rows(url, WAITING))
+        waiting = len(names_of_waiting(url))
 
         # when
         proxy.restore()
-        arrived = wait_until(lambda: rows(url, WAITING) == [])
+        arrived = wait_until(lambda: names_of_waiting(url) == [])
 
     # then
     assert waiting == 3
@@ -268,7 +259,7 @@ def test_tc_003_010_given_a_forbidden_event_first_when_sending_then_both_wait_an
 
     # then
     assert reported
-    assert rows(url, WAITING) == [("note.read.v1",), (EVENT,)]
+    assert names_of_waiting(url) == [("note.read.v1",), (EVENT,)]
     failure = next(record for record in caplog.records if event_name(record) == "messaging.publish_failed")
     assert failure.levelno == logging.ERROR
     assert vars(failure)["event"] == "note.read.v1"
@@ -299,7 +290,7 @@ def test_tc_003_011_given_more_than_one_batch_when_sending_then_without_a_pause(
 
     # when
     with sending(url, retry_interval=timedelta(minutes=1)):
-        sent = wait_until(lambda: rows(url, WAITING) == [], patience=30)
+        sent = wait_until(lambda: names_of_waiting(url) == [], patience=30)
 
     # then
     assert sent
@@ -315,7 +306,7 @@ def test_tc_003_012_given_an_event_when_sending_then_the_agreed_message(url: str
 
     # when
     with sending(url):
-        sent = wait_until(lambda: rows(url, WAITING) == [])
+        sent = wait_until(lambda: names_of_waiting(url) == [])
 
     # then
     assert sent
@@ -351,12 +342,12 @@ def test_tc_003_012_given_a_message_of_the_go_kit_when_receiving_then_everything
     # then
     assert arrived
     assert received == [
-        Delivery(
-            RECORDED["message_id"],
-            RECORDED["type"],
-            datetime.fromtimestamp(RECORDED["timestamp"], UTC),
-            1,
-            RECORDED["body"].encode(),
+        events.Delivery(
+            id=RECORDED["message_id"],
+            name=RECORDED["type"],
+            occurred_at=datetime.fromtimestamp(RECORDED["timestamp"], UTC),
+            attempt=1,
+            body=RECORDED["body"].encode(),
         )
     ]
 
@@ -555,7 +546,7 @@ def test_tc_003_016_given_a_model_without_a_schema_when_an_event_arrives_then_re
 
     # then
     assert callable(handler)
-    handler(Delivery("m1", EVENT, None, 1, b'{"level": "7"}'))
+    handler(events.Delivery(id="m1", name=EVENT, occurred_at=None, attempt=1, body=b'{"level": "7"}'))
     assert levels == [7]
 
 
