@@ -1,0 +1,31 @@
+# Verbotene Importe für ruff (TID251): Jeder Service bindet seine Datenbank nur über das ORM ein, und jedes Datenobjekt ist
+# ein Pydantic-Modell. Einbinden in der pyproject.toml des Service, Pfad siehe README des Kits:
+#     [tool.ruff]
+#     extend = "…/python_service_kit/database-rules.toml"
+#     [tool.ruff.lint]
+#     select = [..., "TID251"]
+# Eine Ausnahme nennt in ihrer Zeile den Grund: `# noqa: TID251 — <grund>`; das prüft python_service_kit.policy.
+
+[lint.flake8-tidy-imports.banned-api]
+"dataclasses".msg = "Datenobjekte sind Pydantic-Modelle."
+"typing.TypedDict".msg = "Datenobjekte sind Pydantic-Modelle."
+"typing.NamedTuple".msg = "Datenobjekte sind Pydantic-Modelle."
+"typing_extensions.TypedDict".msg = "Datenobjekte sind Pydantic-Modelle."
+"typing_extensions.NamedTuple".msg = "Datenobjekte sind Pydantic-Modelle."
+"collections.namedtuple".msg = "Datenobjekte sind Pydantic-Modelle."
+"asyncpg".msg = "Die Datenbank nur über SQLAlchemy, nie über ihren Treiber."
+"psycopg".msg = "Die Datenbank nur über SQLAlchemy, nie über ihren Treiber."
+"psycopg2".msg = "Die Datenbank nur über SQLAlchemy, nie über ihren Treiber."
+"psycopg_pool".msg = "Die Datenbank nur über SQLAlchemy, nie über ihren Treiber."
+"pymysql".msg = "Die Datenbank nur über SQLAlchemy, nie über ihren Treiber."
+"sqlite3".msg = "Die Datenbank nur über SQLAlchemy, nie über ihren Treiber."
+"sqlalchemy.dialects".msg = "Nichts, was nur eine Datenbank kennt."
+"sqlalchemy.DDL".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.literal_column".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.text".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.TextClause".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.schema.DDL".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.sql.literal_column".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.sql.text".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.sql.expression.literal_column".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
+"sqlalchemy.sql.expression.text".msg = "Kein SQL als Text: Der Query Builder baut die Abfrage."
