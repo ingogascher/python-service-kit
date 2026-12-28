@@ -4,7 +4,6 @@ import logging
 from collections.abc import Iterator
 from typing import Annotated, Self
 
-import psycopg  # noqa: TID251 — Beispiel einer fremden Ausnahme, keine Datenbank
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -54,7 +53,7 @@ def plain(number: int) -> dict[str, object]:
 def app_with(*offered: Keys) -> FastAPI:
     app = FastAPI()
     app.state.verifier = TokenVerifier(KeySourceFake(*offered), ISSUER)
-    jsonapi.install(app, unavailable=[psycopg.OperationalError])
+    jsonapi.install(app, unavailable=[ConnectionRefusedError])
 
     @app.get("/notes")
     def notes(count: int) -> JSONResponse:
@@ -88,7 +87,7 @@ def app_with(*offered: Keys) -> FastAPI:
 
     @app.get("/stored")
     def stored() -> JSONResponse:
-        raise psycopg.OperationalError("connection to 10.0.0.1 refused")
+        raise ConnectionRefusedError("connection to 10.0.0.1 refused")
 
     return app
 
@@ -174,7 +173,7 @@ def test_tc_003_022_given_an_unreachable_database_when_sending_then_the_reason_i
     assert answer.status_code == 503
     (record,) = [record for record in caplog.records if record.name.startswith("python_service_kit")]
     assert record.levelno == logging.ERROR
-    assert record.exc_info and isinstance(record.exc_info[1], psycopg.OperationalError)
+    assert record.exc_info and isinstance(record.exc_info[1], ConnectionRefusedError)
 
 
 def test_tc_003_022_given_a_status_without_content_when_sending_then_no_content(client: TestClient) -> None:

@@ -24,7 +24,7 @@ def _table(name: str, **keys: str) -> Table:
     return Table(name=name, columns=tuple(Column(name=c, type="Text", key=key) for c, key in keys.items()))
 
 
-# Das Schema des Standard-Service nach beiden Migrationen, wie es eine Datenbank nennt.
+# Tabellen, Schlüssel und Beziehung des Standard-Service nach beiden Migrationen; der Typ ist überall `Text`.
 SHOP_SCHEMA = ERDiagram(
     tables=(
         _table("customers", id="PK", mail="UK"),

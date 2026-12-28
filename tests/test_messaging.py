@@ -25,8 +25,8 @@ from sqlalchemy import MetaData, NullPool, Table, create_engine, select
 
 from python_service_kit import jsonapi
 from python_service_kit.database import migrate, open_database
-from python_service_kit.messaging import events, outbox
-from python_service_kit.messaging.events import Event, Handler, new_event, typed
+from python_service_kit.messaging import outbox
+from python_service_kit.messaging.events import Delivery, Event, Handler, new_event, typed
 from python_service_kit.messaging.receiver import Receiver
 from tests.broker_support import (
     DEAD_LETTERS,
@@ -117,10 +117,10 @@ def sending(url: str, broker: str | None = None, **changes: Any) -> Iterator[Non
         database.close()
 
 
-def store(url: str, *new: Event) -> None:
+def store(url: str, *events: Event) -> None:
     """Speichert die Events in einer bestätigten Transaktion."""
     with closing(open_database(url)) as database, database.transaction() as session:
-        for event in new:
+        for event in events:
             outbox.add(session, event)
 
 
@@ -181,7 +181,7 @@ def test_tc_003_008_given_a_change_with_event_when_the_transaction_ends_then_bot
     url: str, committed: bool
 ) -> None:
     # given
-    received: list[events.Delivery] = []
+    received: list[Delivery] = []
     with closing(open_database(url)) as database, database.transaction() as session:
         Notes(session).save(StoredNote(id="n1", version=datetime.now(UTC), title="Milk"))
         outbox.add(session, numbered(1))
@@ -327,7 +327,7 @@ def test_tc_003_012_given_an_event_when_sending_then_the_agreed_message(url: str
 
 def test_tc_003_012_given_a_message_of_the_go_kit_when_receiving_then_everything_arrives() -> None:
     # given
-    received: list[events.Delivery] = []
+    received: list[Delivery] = []
 
     # when
     with receiving(received.append):
@@ -342,7 +342,7 @@ def test_tc_003_012_given_a_message_of_the_go_kit_when_receiving_then_everything
     # then
     assert arrived
     assert received == [
-        events.Delivery(
+        Delivery(
             id=RECORDED["message_id"],
             name=RECORDED["type"],
             occurred_at=datetime.fromtimestamp(RECORDED["timestamp"], UTC),
@@ -354,7 +354,7 @@ def test_tc_003_012_given_a_message_of_the_go_kit_when_receiving_then_everything
 
 def test_tc_003_013_given_an_accepted_event_when_processing_succeeds_then_done() -> None:
     # given
-    received: list[events.Delivery] = []
+    received: list[Delivery] = []
 
     # when
     with receiving(received.append):
@@ -369,10 +369,10 @@ def test_tc_003_013_given_an_accepted_event_when_processing_succeeds_then_done()
 def test_tc_003_013_given_an_accepted_event_when_the_connection_ends_meanwhile_then_it_comes_again() -> None:
     # given
     proxy, address = proxied()
-    received: list[events.Delivery] = []
+    received: list[Delivery] = []
     working, go_on = Flag(), Flag()
 
-    def work(delivery: events.Delivery) -> None:
+    def work(delivery: Delivery) -> None:
         received.append(delivery)
         working.set()
         go_on.wait(20)
@@ -396,7 +396,7 @@ def test_tc_003_013_given_an_accepted_event_when_the_connection_ends_meanwhile_t
 def failing(times: int, seen: list[tuple[int, str, bytes, str]]) -> Handler:
     """Scheitert so oft und merkt sich je Versuch Nummer, Kennung, Inhalt und Trace."""
 
-    def handle(delivery: events.Delivery) -> None:
+    def handle(delivery: Delivery) -> None:
         context = trace.get_current_span().get_span_context()
         seen.append((delivery.attempt, delivery.id, delivery.body, f"{context.trace_id:032x}"))
         if len(seen) <= times:
@@ -451,7 +451,7 @@ def test_tc_003_014_given_no_way_to_wait_when_work_fails_then_dead_letter_and_no
     # given
     received: list[str] = []
 
-    def handle(delivery: events.Delivery) -> None:
+    def handle(delivery: Delivery) -> None:
         received.append(delivery.id)
         if delivery.id == "bad":
             raise RuntimeError("cannot store")
@@ -512,7 +512,7 @@ def test_tc_003_016_given_a_time_out_of_range_when_the_event_arrives_then_at_onc
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
-    received: list[events.Delivery] = []
+    received: list[Delivery] = []
 
     # when
     with receiving(received.append):
@@ -546,7 +546,7 @@ def test_tc_003_016_given_a_model_without_a_schema_when_an_event_arrives_then_re
 
     # then
     assert callable(handler)
-    handler(events.Delivery(id="m1", name=EVENT, occurred_at=None, attempt=1, body=b'{"level": "7"}'))
+    handler(Delivery(id="m1", name=EVENT, occurred_at=None, attempt=1, body=b'{"level": "7"}'))
     assert levels == [7]
 
 
@@ -555,7 +555,7 @@ def test_tc_003_018_given_a_receiving_service_when_the_connection_breaks_then_an
 ) -> None:
     # given
     proxy, address = proxied()
-    received: list[events.Delivery] = []
+    received: list[Delivery] = []
     app = create_app(environment(url, address))
     with receiving(received.append, address), TestClient(app) as client:
         publish(BODY, "before")
@@ -581,7 +581,7 @@ def test_tc_003_018_given_an_event_in_process_when_the_connection_breaks_then_th
     proxy, address = proxied()
     begun, cut = Flag(), Flag()
 
-    def wait_for_the_break(_: events.Delivery) -> None:
+    def wait_for_the_break(_: Delivery) -> None:
         begun.set()
         cut.wait(10)
 
