@@ -16,6 +16,8 @@ Lizenz: MIT (`LICENSE`).
 | Sprachmodell über das Gateway des Projekts fragen | `language_model` | keiner |
 | Regeln für den Datenbankzugriff im Gate | `policy`, `database-rules.toml` | keiner |
 | Prüfung gegen das Vertrags-Repo in Tests, Ersatz für andere Services | `contracts`, `fake_service` | `[contracts]` |
+| Tokens für Testpersonen | `testing_tokens` | keiner |
+| Unerwartete Fehler einer App im Log der Tests | `testing_errors` | `[fastapi]` |
 | Übersicht eines Service | `overview` | `[overview]` |
 
 Python ≥ 3.14 (das Gate prüft auf 3.15).
@@ -26,14 +28,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.11.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.12.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.11.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.12.0",
 ]
 ```
 
@@ -139,6 +141,27 @@ Das Token kommt nur aus dem Header `Authorization: Bearer <token>`, den das Gate
 Das ist die Fehlerform von FastAPI, nicht die des Gateways (`{"error": …}`); mit `jsonapi.install` antwortet der Service in
 der Form von JSON:API. Nennt ein Weg nur Rollen außerhalb des
 Rollensatzes, antwortet er jedem Angemeldeten mit 403.
+
+### Tests
+
+`TokenIssuer` steht im Test für den Auth-Service: Er stellt gültige Tokens aus und liefert die Prüfung dazu, ohne Netz.
+
+```python
+from python_service_kit.testing_tokens import Person, TokenIssuer
+
+ANNA = Person(id=UUID("0f0d0000-0000-4000-8000-000000000002"), name="anna", role="user")
+issuer = TokenIssuer()
+
+client = TestClient(create_app(issuer.verifier()))
+client.get("/me", headers={"Authorization": f"Bearer {issuer.token(ANNA)}"})
+```
+
+Was die App nicht erwartet, loggt im Betrieb Uvicorn; der `TestClient` tut das nicht. `logging_errors(app)` (Modul `testing_errors`) holt es nach,
+`logged_errors(caplog.records)` nennt alle Ausnahmen im Log:
+
+```python
+client = TestClient(logging_errors(app), raise_server_exceptions=False)
+```
 
 ## Bausteine eines Service
 
@@ -288,6 +311,9 @@ def database_url(empty_url: str) -> str:
 Jeder Test mit `database_url` läuft so einmal je Datenbank, der mit PostgreSQL unter dem Marker `postgres` und mit `TEST_DATABASE_URL`.
 `@only_postgres` beschränkt einen Test darauf, `on_both(…, id=…)` und `on_postgres(…, id=…)` ein einzelnes Beispiel. Ohne pytest gibt
 `with empty_database() as url:` (Modul `testing`) eine leere SQLite-Datei, `empty_database(server)` ein eigenes Schema in einem PostgreSQL.
+
+`with database_away(url):` (Modul `testing`) stellt einen Ausfall nach, nur mit PostgreSQL: Jede Verbindung zur Datenbank endet, neue lehnt der Server
+bis zum Ende des Blocks ab. Das trifft auch andere Tests in derselben Datenbank.
 
 ### Regeln im Gate
 
@@ -441,7 +467,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.11.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.12.0",
 ]
 ```
 

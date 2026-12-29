@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 — 2026-12-29
+
+Für die Tests eines Service:
+
+- `[database]`: `database_away` (`testing`) stellt den Ausfall eines PostgreSQL nach.
+- `[fastapi]`: `logging_errors` loggt unerwartete Fehler einer App wie Uvicorn, `logged_errors` nennt die Ausnahmen im Log (`testing_errors`).
+- `TokenIssuer` stellt gültige Tokens für eine `Person` aus und liefert die passende `TokenVerifier` (`testing_tokens`).
+
 ## 0.11.0 — 2026-12-29
 
 - `language_model`: `LanguageModel` fragt ein Sprachmodell über das Gateway des Projekts.

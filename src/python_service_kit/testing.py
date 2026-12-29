@@ -1,4 +1,4 @@
-"""Hilfe für die Tests eines Service (Zusatz `[database]`): je Test eine eigene, leere Datenbank."""
+"""Hilfe für die Tests eines Service (Zusatz `[database]`): eine leere Datenbank, eine ausgefallene."""
 
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -6,10 +6,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from sqlalchemy import make_url
+from sqlalchemy import NullPool, column, create_engine, func, make_url, select, table
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from python_service_kit.database import open_database
+
+# Die Verbindungen eines PostgreSQL-Servers.
+_ACTIVITY = table("pg_stat_activity", column("pid"), column("datname"))
 
 
 @contextmanager
@@ -38,3 +41,28 @@ def _own_schema(server: str) -> Iterator[str]:
         finally:
             with database.transaction() as session:
                 session.execute(DropSchema(name, cascade=True))
+
+
+@contextmanager
+def database_away(url: str) -> Iterator[None]:
+    """Solange beendet das PostgreSQL der Tests jede Verbindung zu dieser Datenbank und lässt keine neue zu.
+
+    Das trifft auch alle anderen Schemas darin. Der Benutzer braucht die Rechte eines Superusers.
+    """
+    name = make_url(url).database
+    others = select(func.pg_terminate_backend(_ACTIVITY.c.pid)).where(_ACTIVITY.c.datname == name)
+    # Gefragt aus einer anderen Datenbank desselben Servers: Diese lässt niemanden herein.
+    server = create_engine(make_url(url).set(database="postgres", query={}), poolclass=NullPool)
+
+    def allow(connections: bool) -> None:
+        with server.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            admission = f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS {connections}'
+            connection.exec_driver_sql(admission)  # policy: allow — nur PostgreSQL kann alle abweisen
+
+    allow(False)
+    try:
+        with server.connect() as connection:
+            connection.execute(others)
+        yield
+    finally:
+        allow(True)
