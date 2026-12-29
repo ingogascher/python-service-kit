@@ -13,6 +13,13 @@ paths:
         default:
           description: Anything else
           content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Titled'}}}
+  /titles:
+    post:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Titled'}}}
+      responses:
+        '204': {description: Taken}
   /other:
     get:
       responses:

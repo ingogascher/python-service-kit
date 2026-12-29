@@ -25,14 +25,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.8.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.9.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.8.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.9.0",
 ]
 ```
 
@@ -400,6 +400,7 @@ Inhalt mit anderem Medientyp als `application/vnd.api+json` 415. `document(…)`
 contracts = Contracts(Path("schemas"))  # das Vertrags-Repo als Submodul
 contracts.check_event("note.changed.v1", body)
 contracts.check_response("notes-service", "GET", "/notes/1", 200, media_type, body)
+contracts.check_request("notes-service", "POST", "/notes", media_type, body)  # im Ersatz für ihn
 contracts.check_log_line(line)
 for sample in contracts.samples("note.changed.v1"):  # Beispiele und Gegenbeispiele für einen Empfänger
     ...  # sample.body verarbeiten, wenn sample.accepted, sonst ablehnen
@@ -423,7 +424,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.8.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.9.0",
 ]
 ```
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0 — 2026-12-29
+
+- `[contracts]`: `check_request` prüft eine Anfrage gegen den Vertrag, etwa im Ersatz für den gefragten Service.
+
 ## 0.8.0 — 2026-12-29
 
 Kein Service hängt mehr an einer bestimmten Datenbank, und jedes Datenobjekt ist ein Pydantic-Modell.

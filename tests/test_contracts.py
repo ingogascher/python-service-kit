@@ -12,6 +12,7 @@ from tests.support import raised, result_of
 REPOSITORY = Path(__file__).parent / "testdata" / "contracts"
 EVENT = "note.changed.v1"
 JSON_API = "application/vnd.api+json"
+JSON = "application/json"
 VALID = {"note_id": "n1", "version": "2026-01-01T10:00:00Z", "state": "active", "note": {"title": "Milk"}}
 NOTE = {"type": "notes", "id": "n1", "attributes": {"title": "Milk"}}
 LINE = {
@@ -49,6 +50,10 @@ def other_answer(status: int, media_type: str, body: bytes) -> None:
     Contracts(REPOSITORY).check_response("ways-service", "GET", "/other", status, media_type, body)
 
 
+def request(body: bytes = b'{"title": "Milk"}', path: str = "/titles", media_type: str = JSON) -> None:
+    Contracts(REPOSITORY).check_request("ways-service", "POST", path, media_type, body)
+
+
 def line(**changes: object) -> None:
     Contracts(REPOSITORY).check_log_line(
         json.dumps({k: v for k, v in (LINE | changes).items() if v is not None})
@@ -62,6 +67,11 @@ def line(**changes: object) -> None:
         answer,
         error_answer,
         line,
+        request,
+        pytest.param(
+            lambda: Contracts(REPOSITORY).check_request("ways-service", "GET", "/other", "", b""),
+            id="request without a body",
+        ),
         pytest.param(lambda: answer_of("/shared", 200), id="answer in a second file"),
         pytest.param(lambda: answer_of("/shared", 201), id="status as a number"),
         pytest.param(lambda: answer_of("/ranges", 204), id="status as a range"),
@@ -100,6 +110,10 @@ def test_tc_003_019_given_a_contract_when_checking_what_follows_it_then_passed(
         pytest.param(lambda: answer_of("/shared", 201, 7), "$.title", id="wrong type, status as a number"),
         pytest.param(lambda: answer_of("/ranges", 204, 7), "$.title", id="wrong type, status as a range"),
         pytest.param(lambda: answer_of("/ranges", 404, 7), "$.title", id="wrong type, any other status"),
+        pytest.param(lambda: request(b'{"title": 7}'), "$.title", id="wrong type in the request"),
+        pytest.param(lambda: request(b""), "POST /titles", id="request without its body"),
+        pytest.param(lambda: request(media_type="text/plain"), "text/plain", id="request as text"),
+        pytest.param(lambda: request(path="/title"), "/title", id="request on an unknown way"),
     ],
 )
 def test_tc_003_019_given_a_contract_when_checking_what_breaks_it_then_the_place_is_named(

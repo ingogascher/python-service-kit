@@ -65,13 +65,20 @@ class Contracts:
         file = self._existing(self._root / "http" / f"{api}.openapi.yaml", f"API {api}")
         response, place = self._response(file, method.lower(), path, str(status), what)
         content = response.get("content", {})
-        media_type = media_type.partition(";")[0].strip()
-        if not content and not body:
+        if content or body:
+            self._check_content(content, place, media_type, body, what)
+
+    def check_request(self, api: str, method: str, path: str, media_type: str, body: bytes) -> None:
+        """Eine Anfrage an den Service `api`, etwa in einem Ersatz für ihn; `path` ohne die Adresse des
+        Servers. Geprüft wird nur Inhalt in JSON, für den der Vertrag ein Schema hat.
+        """
+        what = f"{method} {path}"
+        file = self._existing(self._root / "http" / f"{api}.openapi.yaml", f"API {api}")
+        operation, place = self._operation(file, method.lower(), path, what)
+        asked = operation.get("requestBody", {})
+        if not body and not asked.get("required", False):
             return
-        if media_type not in content:
-            raise ContractViolation(f"{what}: the contract does not know the media type {media_type!r}")
-        if "schema" in content[media_type] and _is_json(media_type):
-            self._check(f"{place}/content/{_escape(media_type)}/schema", _json(body, what), what)
+        self._check_content(asked.get("content", {}), f"{place}/requestBody", media_type, body, what)
 
     def samples(self, event: str) -> list[Sample]:
         """Alle Beispiele und Gegenbeispiele des Events; fehlt eine der beiden Arten, scheitert der Test."""
@@ -94,6 +101,15 @@ class Contracts:
             for path in counterexamples
         ]
 
+    def _check_content(
+        self, content: dict[str, Any], place: str, media_type: str, body: bytes, what: str
+    ) -> None:
+        media_type = media_type.partition(";")[0].strip()
+        if media_type not in content:
+            raise ContractViolation(f"{what}: the contract does not know the media type {media_type!r}")
+        if "schema" in content[media_type] and _is_json(media_type):
+            self._check(f"{place}/content/{_escape(media_type)}/schema", _json(body, what), what)
+
     def _only_unknown_fields(self, schema: Path, path: Path) -> bool:
         errors = list(self._errors(schema.as_uri(), json.loads(path.read_bytes())))
         return bool(errors) and all(map(_is_unknown_field, errors))
@@ -107,22 +123,27 @@ class Contracts:
             raise ContractViolation(f"{what}: not in the contract ({path.name} is missing)")
         return path
 
-    def _response(
-        self, file: Path, method: str, path: str, status: str, what: str
-    ) -> tuple[dict[str, Any], str]:
-        """Die Antwort im Vertrag und ihre Adresse; ein Verweis auf `components` ist aufgelöst."""
+    @staticmethod
+    def _operation(file: Path, method: str, path: str, what: str) -> tuple[dict[str, Any], str]:
+        """Der Weg im Vertrag und seine Adresse."""
         paths = _read(file)["paths"]
         template = next((known for known in sorted(paths, key=_placeholders) if _matches(known, path)), None)
         if template is None or method not in paths[template]:
             raise ContractViolation(f"{what}: the contract does not know the way")
-        responses = paths[template][method]["responses"]
+        return paths[template][method], f"{file.as_uri()}#/paths/{_escape(template)}/{method}"
+
+    def _response(
+        self, file: Path, method: str, path: str, status: str, what: str
+    ) -> tuple[dict[str, Any], str]:
+        """Die Antwort im Vertrag und ihre Adresse; ein Verweis auf `components` ist aufgelöst."""
+        operation, way = self._operation(file, method, path, what)
+        responses = operation["responses"]
         known = next((key for key in (status, f"{status[0]}XX", "default") if key in responses), None)
         if known is None:
             raise ContractViolation(f"{what}: the contract does not know the status")
         reference = responses[known].get("$ref")
         if reference is None:
-            place = f"#/paths/{_escape(template)}/{method}/responses/{known}"
-            return responses[known], f"{file.as_uri()}{place}"
+            return responses[known], f"{way}/responses/{known}"
         resolved = self._registry.resolver(file.as_uri()).lookup(reference)
         return resolved.contents, urljoin(file.as_uri(), reference)
 
