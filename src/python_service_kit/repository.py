@@ -8,7 +8,7 @@ from itertools import batched
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import JSON, inspect, select
+from sqlalchemy import JSON, func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapper
 
@@ -56,6 +56,11 @@ class Repository[Row: DeclarativeBase, Model: BaseModel, Key]:
         """Alle, nach Schlüssel geordnet."""
         ordered = select(self.table).order_by(*self._mapper().primary_key)
         return [self._model_of(row) for row in self._session.scalars(ordered)]
+
+    def count(self, **fields: object) -> int:
+        """Wie viele es mit diesen Feldwerten gibt, ohne Angabe alle."""
+        counted = select(func.count()).select_from(self.table).filter_by(**fields)
+        return self._session.scalars(counted).one()
 
     def save(self, model: Model) -> None:
         """Legt das Modell an oder ersetzt das unter demselben Schlüssel.

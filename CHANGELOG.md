@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 — 2026-12-29
+
+- `language_model`: `LanguageModel` fragt ein Sprachmodell über das Gateway des Projekts.
+- `[database]`: `Repository.count(**fields)` zählt.
+- `[contracts]`: `FakeService` ersetzt im Test einen anderen Service und hält dessen Vertrag.
+
 ## 0.10.0 — 2026-12-29
 
 - `[fastapi]`: `plain_json.install` antwortet auf jeden Fehler mit `{"error": Code}`, für Services ohne Browser davor.

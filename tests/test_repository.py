@@ -46,6 +46,8 @@ def example(
         example("by title, none", lambda notes: notes.get(title="none"), None, ALL),
         example("by title, two", lambda notes: notes.get(title="same"), MultipleResultsFound, ALL),
         example("all", lambda notes: notes.get_all(), ALL, ALL),
+        example("count, by title", lambda notes: notes.count(title="same"), 2, ALL),
+        example("count, all", lambda notes: notes.count(), 3, ALL),
         example("save, new key", lambda notes: notes.save(FOURTH), None, [*ALL, FOURTH]),
         example("save, known key", lambda notes: notes.save(REPLACED), None, [REPLACED, SECOND, THIRD]),
         example(

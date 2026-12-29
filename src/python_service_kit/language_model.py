@@ -48,9 +48,8 @@ class QuestionRejected(LanguageModelError):
 class LanguageModel:
     """Das Gateway unter dieser Adresse."""
 
-    def __init__(self, address: str, timeout_seconds: float = ANSWER_TIMEOUT_SECONDS) -> None:
+    def __init__(self, address: str) -> None:
         self._address = f"{address.rstrip('/')}/answers"
-        self._timeout_seconds = timeout_seconds
 
     def answer(self, question: Question) -> JsonValue:
         """Die Daten der Antwort, noch ungeprüft; sonst `LanguageModelUnavailable` oder `QuestionRejected`.
@@ -62,7 +61,7 @@ class LanguageModel:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=ANSWER_TIMEOUT_SECONDS) as response:  # noqa: S310
                 return _Answer.model_validate_json(response.read()).data
         except HTTPError as error:
             raise _failure(error) from error

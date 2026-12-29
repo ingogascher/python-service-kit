@@ -15,7 +15,7 @@ Lizenz: MIT (`LICENSE`).
 | Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
 | Sprachmodell über das Gateway des Projekts fragen | `language_model` | keiner |
 | Regeln für den Datenbankzugriff im Gate | `policy`, `database-rules.toml` | keiner |
-| Prüfung gegen das Vertrags-Repo in Tests | `contracts` | `[contracts]` |
+| Prüfung gegen das Vertrags-Repo in Tests, Ersatz für andere Services | `contracts`, `fake_service` | `[contracts]` |
 | Übersicht eines Service | `overview` | `[overview]` |
 
 Python ≥ 3.14 (das Gate prüft auf 3.15).
@@ -26,14 +26,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.10.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.11.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.10.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.11.0",
 ]
 ```
 
@@ -237,6 +237,7 @@ class Notes(Repository[NoteRow, Note, str]):  # Tabelle, Modell, Typ des Schlüs
 | `get_by_id(key)` | das Modell oder `None`; bei einem zusammengesetzten Schlüssel ein Tupel |
 | `get(title="Milk")` | das eine mit diesen Feldwerten oder `None`; passen mehrere, `MultipleResultsFound` |
 | `get_all()` | alle, nach Schlüssel geordnet |
+| `count(title="Milk")` | wie viele es mit diesen Feldwerten gibt, ohne Angabe alle |
 | `save(note)` | legt an oder ersetzt unter demselben Schlüssel, auch wenn ein anderer ihn gerade anlegt. Ohne Schlüssel (`None`) vergibt ihn die Datenbank |
 | `save_all(notes)` | wie `save` für jedes, mit wenigen Abfragen; für einen Schreiber zur Zeit und nicht für zusammengesetzte Schlüssel |
 | `keep_newest(note)` | speichert nur, wenn unter dem Schlüssel nichts Neueres steht, und sagt, ob; so schaden doppelte, verspätete und vertauschte Events nicht. Neuer sagt die Spalte `version` |
@@ -412,6 +413,16 @@ for sample in contracts.samples("note.changed.v1"):  # Beispiele und Gegenbeispi
     ...  # sample.body verarbeiten, wenn sample.accepted, sonst ablehnen
 ```
 
+`FakeService` steht im Test für einen anderen Service und hält dessen Vertrag, bei jeder Anfrage und jeder Antwort:
+
+```python
+with FakeService(
+    contracts, "notes-service", lambda path, body: FakeAnswer(status=200, content=note)
+) as notes:
+    ...  # den eigenen Service mit notes.url starten und fragen
+assert notes.violations == []
+```
+
 ## Übersicht eines Service
 
 `python -m python_service_kit.overview` schreibt und prüft die Übersicht eines Service mit FastAPI unter `docs/overview/`:
@@ -430,7 +441,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.10.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.11.0",
 ]
 ```
 
