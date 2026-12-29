@@ -8,7 +8,7 @@ Lizenz: MIT (`LICENSE`).
 |---|---|---|
 | Token-Prüfung mit den Schlüsseln des Auth-Service | `auth`, `jwks` | keiner |
 | Einstellungen aus der Umgebung | `settings` | keiner |
-| FastAPI: angemeldeter Benutzer und Rollen, Gesundheit, JSON:API | `fastapi`, `health`, `jsonapi` | `[fastapi]` |
+| FastAPI: angemeldeter Benutzer und Rollen, Gesundheit, JSON:API | `fastapi`, `health`, `jsonapi`, `plain_json` | `[fastapi]` |
 | Logs nach dem Log-Vertrag | `logs` | `[logs]` |
 | Datenbank über SQLAlchemy: Verbindungen, Repositories, Migrationen, Testdaten | `database`, `repository`, `seeding`, `testing` | `[database]` und der Treiber |
 | Antworten fremder Quellen merken, in Redis, in Tests im Speicher | `cache` | `[cache]` |
@@ -25,14 +25,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.9.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.10.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.9.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.10.0",
 ]
 ```
 
@@ -394,6 +394,11 @@ auch 401 und 403 der Token-Prüfung; Ausnahmen aus `unavailable` werden 503 und 
 Inhalt mit anderem Medientyp als `application/vnd.api+json` 415. `document(…)` antwortet mit einem `Resource` oder einer Liste,
 `RequestDocument[Note]` liest eine Anfrage. Verknüpfungen, Blättern und der Header `Accept` gehören nicht dazu.
 
+### Einfaches JSON
+
+`plain_json.install(app, unavailable=UNAVAILABLE)` ist das Gegenstück für einen Service, den kein Browser anspricht: Jeder Fehler ist
+`{"error": Code}`, mit denselben Codes und demselben Umgang mit `unavailable`.
+
 ### Prüfung gegen den Vertrag
 
 ```python
@@ -424,7 +429,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.9.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.10.0",
 ]
 ```
 

@@ -4,30 +4,21 @@
 dazu.
 """
 
-import logging
 from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 from typing import Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-_LOG = logging.getLogger(__name__)
-_WITHOUT_CONTENT = {204, 205, 304}
+from python_service_kit.error_answers import answer_errors, code_of
 
 MEDIA_TYPE = "application/vnd.api+json"
 
-_CODES = {
-    400: "invalid_request",
-    401: "invalid_token",
-    415: "unsupported_media_type",
-    500: "internal_error",
-    503: "unavailable",
-}
 _BODY = "body"
 _INVALID_JSON = "json_invalid"
 
@@ -77,11 +68,7 @@ def install(app: FastAPI, unavailable: Iterable[type[Exception]] = ()) -> None:
     Einen unerwarteten Fehler loggt der Webserver; in der Antwort steht nur, dass es ihn gab.
     """
     app.add_middleware(_MediaTypeCheck)
-    app.add_exception_handler(HTTPException, _http_error)
-    app.add_exception_handler(RequestValidationError, _invalid_request)
-    app.add_exception_handler(Exception, _unexpected)
-    for kind in unavailable:
-        app.add_exception_handler(kind, _unavailable)
+    answer_errors(app, unavailable, _answer_to)
 
 
 def _error(
@@ -90,7 +77,7 @@ def _error(
     phrase = HTTPStatus(status).phrase
     error: dict[str, object] = {
         "status": str(status),
-        "code": _CODES.get(status, phrase.lower().replace(" ", "_")),
+        "code": code_of(status),
         "title": title or phrase,
     }
     return error | ({"source": source} if source else {})
@@ -102,18 +89,14 @@ def _answer(
     return JsonApiResponse({"errors": errors}, status, headers)
 
 
-async def _http_error(_: Request, error: Exception) -> Response:
-    assert isinstance(error, HTTPException)  # noqa: S101 — so angemeldet
-    if error.status_code in _WITHOUT_CONTENT:
-        return Response(status_code=error.status_code, headers=error.headers)
-    title = error.detail if isinstance(error.detail, str) else None
-    return _answer(error.status_code, [_error(error.status_code, title)], error.headers)
-
-
-async def _invalid_request(_: Request, error: Exception) -> JsonApiResponse:
-    assert isinstance(error, RequestValidationError)  # noqa: S101 — so angemeldet
-    errors = [_error(400, problem["msg"], _source(problem)) for problem in error.errors()]
-    return _answer(400, errors)
+def _answer_to(status: int, error: Exception) -> JsonApiResponse:
+    if isinstance(error, RequestValidationError):
+        errors = [_error(status, problem["msg"], _source(problem)) for problem in error.errors()]
+        return _answer(status, errors)
+    if isinstance(error, HTTPException):
+        title = error.detail if isinstance(error.detail, str) else None
+        return _answer(status, [_error(status, title)], error.headers)
+    return _answer(status, [_error(status)])
 
 
 def _source(problem: Mapping[str, Any]) -> dict[str, str]:
@@ -126,15 +109,6 @@ def _source(problem: Mapping[str, Any]) -> dict[str, str]:
     if problem["type"] == _INVALID_JSON:
         return {"pointer": ""}
     return {"pointer": "".join(f"/{str(step).replace('~', '~0').replace('/', '~1')}" for step in path)}
-
-
-async def _unexpected(_: Request, __: Exception) -> JsonApiResponse:
-    return _answer(500, [_error(500)])
-
-
-async def _unavailable(_: Request, error: Exception) -> JsonApiResponse:
-    _LOG.error("a dependency is unavailable", exc_info=error, extra={"event.name": "http.unavailable"})
-    return _answer(503, [_error(503)])
 
 
 class _MediaTypeCheck:

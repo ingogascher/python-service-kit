@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0 — 2026-12-29
+
+- `[fastapi]`: `plain_json.install` antwortet auf jeden Fehler mit `{"error": Code}`, für Services ohne Browser davor.
+
 ## 0.9.0 — 2026-12-29
 
 - `[contracts]`: `check_request` prüft eine Anfrage gegen den Vertrag, etwa im Ersatz für den gefragten Service.
