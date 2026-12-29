@@ -111,10 +111,17 @@ def auth_service_answering(status: int, body: str) -> Iterator[str]:
         def log_message(self, format: str, *args: object) -> None:
             """Kein Zugriffslog im Testlauf."""
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Answer) as server:
+    with serving(Answer) as address:
+        yield f"{address}{JWKS_PATH}"
+
+
+@contextmanager
+def serving(handler: type[BaseHTTPRequestHandler]) -> Iterator[str]:
+    """Die Adresse eines lokalen HTTP-Ersatzes."""
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}{JWKS_PATH}"
+            yield f"http://127.0.0.1:{server.server_port}"
         finally:
             server.shutdown()
 
