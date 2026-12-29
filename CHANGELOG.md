@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 — 2026-12-28
+## 0.8.0 — 2026-12-29
 
 Kein Service hängt mehr an einer bestimmten Datenbank, und jedes Datenobjekt ist ein Pydantic-Modell.
 
