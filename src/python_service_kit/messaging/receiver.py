@@ -113,7 +113,7 @@ class Receiver(ConnectionThread):
             f"process {delivery.name}",
             context=propagate.extract(_texts(properties.headers)),
             kind=trace.SpanKind.CONSUMER,
-            attributes=self._span_attributes(delivery),
+            attributes=self._span_attributes(delivery, _sender(properties)),
         ) as span:
             error = envelope_error or self._handle(delivery)
             if error is None:
@@ -173,13 +173,15 @@ class Receiver(ConnectionThread):
             return error
         return None
 
-    def _span_attributes(self, delivery: Delivery) -> dict[str, str | int]:
-        return {
+    def _span_attributes(self, delivery: Delivery, sender: str) -> dict[str, str | int]:
+        """Aus `messaging.sender` zeichnet die Service Map den Pfeil vom sendenden Service."""
+        attributes: dict[str, str | int] = {
             "messaging.system": "rabbitmq",
             "messaging.destination.name": self._queue,
             "messaging.message.id": delivery.id,
             "messaging.rabbitmq.attempt": delivery.attempt,
         }
+        return attributes | {"messaging.sender": sender} if sender else attributes
 
     def _report(self, level: int, message: str, kind: str, delivery: Delivery, error: BaseException) -> None:
         """Name, Kennung und Ort des Fehlers. Seine Meldung könnte den Inhalt nennen, nur die von `Unreadable`
@@ -235,6 +237,11 @@ def _attempt(queue: str, headers: Headers) -> int:
     )
     attempt = headers.get(_ATTEMPT)
     return attempt if isinstance(attempt, int) and attempt > 0 and not given_back else 1
+
+
+def _sender(properties: pika.BasicProperties) -> str:
+    """Der sendende Service, bei einer Wiederholung aus `x-sender`; leer, wenn ihn niemand nennt."""
+    return str(properties.user_id or _texts(properties.headers).get(_SENDER, ""))
 
 
 def _texts(headers: Headers | None) -> dict[str, str]:

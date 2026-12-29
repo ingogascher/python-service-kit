@@ -66,7 +66,11 @@ def channel_as(user: str) -> Iterator[BlockingChannel]:
 
 
 def publish(
-    body: bytes, message_id: str = "m1", headers: dict[str, Any] | None = None, timestamp: int = 1767225600
+    body: bytes,
+    message_id: str = "m1",
+    headers: dict[str, Any] | None = None,
+    timestamp: int = 1767225600,
+    user_id: str | None = SENDER,
 ) -> None:
     """Sendet ein Event als `notes-service`, wie es auch ein Service ohne das Kit täte."""
     properties = pika.BasicProperties(
@@ -75,7 +79,7 @@ def publish(
         timestamp=timestamp,
         delivery_mode=2,
         content_type="application/json",
-        user_id=SENDER,
+        user_id=user_id,
         headers=headers or {},
     )
     with channel_as(SENDER) as channel:

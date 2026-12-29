@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1 — 2026-12-30
+
+- `[messaging]`: Der Eintrag eines empfangenen Events im Trace nennt den sendenden Service (`messaging.sender`), auch bei einer Wiederholung. Damit zeigt die
+  Service Map die Pfeile der Events zu Python-Services.
+
 ## 0.12.0 — 2026-12-29
 
 Für die Tests eines Service:
