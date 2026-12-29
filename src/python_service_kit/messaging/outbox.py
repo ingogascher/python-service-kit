@@ -18,6 +18,7 @@ Jeder sendende Service hat beide Tabellen in seinen Migrationen, die zweite mit 
 
 import json
 import logging
+from collections.abc import Iterable
 from datetime import datetime
 from uuid import UUID
 
@@ -87,9 +88,9 @@ class _Outbox(Repository[_WaitingRow, _Waiting, int | None]):
     table = _WaitingRow
     model = _Waiting
 
-    def append(self, event: Event) -> None:
-        """Stellt das Event hinten an; die Stelle vergibt die Datenbank."""
-        self.save(
+    def append(self, events: Iterable[Event]) -> None:
+        """Stellt die Events hinten an; die Stellen vergibt die Datenbank."""
+        self.save_all(
             _Waiting(
                 id=event.id,
                 name=event.name,
@@ -97,6 +98,7 @@ class _Outbox(Repository[_WaitingRow, _Waiting, int | None]):
                 body=json.loads(event.body),
                 trace=dict(event.trace),
             )
+            for event in events
         )
 
     def oldest(self, count: int) -> list[_Waiting]:
@@ -112,7 +114,12 @@ class _Outbox(Repository[_WaitingRow, _Waiting, int | None]):
 
 def add(session: Transaction, event: Event) -> None:
     """Speichert das Event in der laufenden Transaktion; gesendet wird es erst, wenn sie bestätigt ist."""
-    _Outbox(session).append(event)
+    add_all(session, [event])
+
+
+def add_all(session: Transaction, events: Iterable[Event]) -> None:
+    """Wie `add` für jedes, in dieser Reihenfolge und mit wenigen Abfragen."""
+    _Outbox(session).append(events)
 
 
 class OutboxSender(ConnectionThread):

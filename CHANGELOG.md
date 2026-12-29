@@ -12,6 +12,7 @@ Kein Service hängt mehr an einer bestimmten Datenbank, und jedes Datenobjekt is
 - `[cache]`: `CacheConfig.from_settings`; `CACHE_LOCATION=memory` legt den Cache in Tests in den Speicher.
 - Neu fürs Gate: `python -m python_service_kit.policy` und die Liste verbotener Importe `database-rules.toml`.
 - `[overview]` liest das Datenmodell ohne PostgreSQL und nennt die allgemeinen Typen (`Uuid`, `Text`, `DateTime`).
+- `outbox.add_all` speichert viele Events mit wenigen Abfragen.
 - Fehler der Datenbank nennen die Werte der Abfrage nicht, weder im Text noch im Log oder im Trace: Von der Meldung bleibt die erste Zeile.
 - Pydantic gehört zum Grundpaket.
 

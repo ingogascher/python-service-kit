@@ -120,8 +120,7 @@ def sending(url: str, broker: str | None = None, **changes: Any) -> Iterator[Non
 def store(url: str, *events: Event) -> None:
     """Speichert die Events in einer bestätigten Transaktion."""
     with closing(open_database(url)) as database, database.transaction() as session:
-        for event in events:
-            outbox.add(session, event)
+        outbox.add_all(session, events)
 
 
 def numbered(number: int) -> Event:

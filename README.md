@@ -364,6 +364,8 @@ with database.transaction() as session:
 sender.wake()  # sender = OutboxSender(database, broker); sender.start() beim Start des Service
 ```
 
+Viele Events auf einmal: `outbox.add_all(session, events)`, in ihrer Reihenfolge und mit wenigen Abfragen.
+
 Empfangen:
 
 ```python
