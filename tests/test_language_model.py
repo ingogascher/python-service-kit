@@ -17,7 +17,7 @@ from python_service_kit.language_model import (
 )
 from tests.support import result_of, serving
 
-SCHEMA: dict[str, JsonValue] = {"type": "object", "required": ["topic"], "properties": {"topic": {"type": "string"}}}
+SCHEMA: dict[str, JsonValue] = {"type": "object", "required": ["topic"], "properties": {"topic": {}}}
 QUESTION = Question(level="light", instruction="Wähle das Thema.", text="Rüsseltiere", answer_schema=SCHEMA)
 SENT = {"level": "light", "instruction": "Wähle das Thema.", "text": "Rüsseltiere", "schema": SCHEMA}
 AWAY, REJECTED = LanguageModelUnavailable, QuestionRejected

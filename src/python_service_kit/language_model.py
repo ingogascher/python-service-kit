@@ -3,7 +3,11 @@
 Nur für die LLM-Services eines Service: Prompt, Form der Antwort und ihre Prüfung liegen dort.
 """
 
+import urllib.request
+from http import HTTPStatus
+from http.client import HTTPException
 from typing import Literal
+from urllib.error import HTTPError
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
@@ -52,4 +56,35 @@ class LanguageModel:
         """Die Daten der Antwort, noch ungeprüft; sonst `LanguageModelUnavailable` oder `QuestionRejected`.
         Fragt genau einmal, jede Anfrage kostet Geld.
         """
-        raise NotImplementedError
+        request = urllib.request.Request(  # noqa: S310 — die Adresse kommt aus der Einstellung des Service
+            self._address,
+            data=question.model_dump_json().encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:  # noqa: S310
+                return _Answer.model_validate_json(response.read()).data
+        except HTTPError as error:
+            raise _failure(error) from error
+        except ValueError as error:  # auch der Fehler von Pydantic
+            raise LanguageModelUnavailable("no usable answer") from error
+        except (OSError, HTTPException) as error:
+            raise LanguageModelUnavailable("not reachable") from error
+
+
+class _Answer(BaseModel, frozen=True):
+    data: JsonValue
+
+
+class _Refusal(BaseModel, frozen=True):
+    code: str
+
+
+def _failure(error: HTTPError) -> LanguageModelError:
+    """Nur der Code des Gateways; seine Meldung kann Inhalt der Anfrage nennen und gehört in kein Log."""
+    try:
+        code = _Refusal.model_validate_json(error.read()).code
+    except OSError, HTTPException, ValueError:
+        return LanguageModelUnavailable(f"status {error.code}")
+    rejected = error.code in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_CONTENT)
+    return QuestionRejected(code) if rejected else LanguageModelUnavailable(code)

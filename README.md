@@ -13,6 +13,7 @@ Lizenz: MIT (`LICENSE`).
 | Datenbank über SQLAlchemy: Verbindungen, Repositories, Migrationen, Testdaten | `database`, `repository`, `seeding`, `testing` | `[database]` und der Treiber |
 | Antworten fremder Quellen merken, in Redis, in Tests im Speicher | `cache` | `[cache]` |
 | Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
+| Sprachmodell über das Gateway des Projekts fragen | `language_model` | keiner |
 | Regeln für den Datenbankzugriff im Gate | `policy`, `database-rules.toml` | keiner |
 | Prüfung gegen das Vertrags-Repo in Tests | `contracts` | `[contracts]` |
 | Übersicht eines Service | `overview` | `[overview]` |
@@ -480,6 +481,31 @@ class SavedSearch(BaseModel):
     id: str
     name: str
 ```
+
+### Sprachmodell
+
+`LanguageModel` fragt das Gateway, das in einem Projekt als einziges die Anbieter kennt. Nur LLM-Services benutzen ihn: Je Aufgabe eine Klasse
+im Slice mit Prompt, Form der Antwort und deren Prüfung.
+
+```python
+from python_service_kit.language_model import (
+    LanguageModel,
+    LanguageModelUnavailable,
+    Question,
+    QuestionRejected,
+)
+
+model = LanguageModel(settings.address("LLM_GATEWAY_URL", "http", "https"))
+data = model.answer(
+    Question(level="light", instruction="Wähle das Thema.", text=category, answer_schema=schema)
+)
+```
+
+- **Erwartet** wird `POST /answers` mit `level`, `instruction`, `text` und `schema`; die Antwort trägt `data`, ein Fehler `code`.
+- **Ergebnis:** die Daten der Antwort als JSON. Der LLM-Service prüft sie, bevor er sie weitergibt.
+- **Fehler:** `LanguageModelUnavailable`, wenn eine spätere Anfrage gelingen kann; `QuestionRejected` bei 400 und 422. `code` nennt den Grund und
+  darf ins Log; die Meldung des Gateways bleibt weg, sie kann Inhalt nennen.
+- **Dauer:** bis zu 130 Sekunden, also nie, während jemand wartet. Der Client wiederholt nichts, denn jede Anfrage kostet Geld.
 
 ## Quality Gate
 
