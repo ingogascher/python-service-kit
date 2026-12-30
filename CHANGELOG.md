@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 — 2026-12-30
+
+Für Services, die eine fremde Quelle regelmäßig abfragen:
+
+- `clock`: `Clock` und `SystemClock`, damit Tests die Uhr stellen und ein Ende des Service jedes Warten beendet (`Stopped`).
+- `http_client`: `send` schickt eine Anfrage mit Grenzen für Dauer und Größe; `HttpAnswer.advised_wait` liest `Retry-After`.
+- `worker`: `Worker` wiederholt eine Arbeit im Hintergrund, bis der Service endet, auch nach einem Fehler.
+
 ## 0.12.1 — 2026-12-30
 
 - `[messaging]`: Der Eintrag eines empfangenen Events im Trace nennt den sendenden Service (`messaging.sender`), auch bei einer Wiederholung. Damit zeigt die

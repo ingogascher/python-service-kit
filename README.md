@@ -14,6 +14,7 @@ Lizenz: MIT (`LICENSE`).
 | Antworten fremder Quellen merken, in Redis, in Tests im Speicher | `cache` | `[cache]` |
 | Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
 | Sprachmodell über das Gateway des Projekts fragen | `language_model` | keiner |
+| Fremde Quellen regelmäßig abfragen: stellbare Uhr, eine Anfrage mit Grenzen, Thread im Hintergrund | `clock`, `http_client`, `worker` | keiner |
 | Regeln für den Datenbankzugriff im Gate | `policy`, `database-rules.toml` | keiner |
 | Prüfung gegen das Vertrags-Repo in Tests, Ersatz für andere Services | `contracts`, `fake_service` | `[contracts]` |
 | Tokens für Testpersonen | `testing_tokens` | keiner |
@@ -28,14 +29,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.12.1"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.13.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.12.1",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.13.0",
 ]
 ```
 
@@ -337,6 +338,30 @@ import psycopg  # noqa: TID251 — prüft den Treiber selbst
 op.execute("…")  # policy: allow — diese Datenbank kennt keinen anderen Weg
 ```
 
+### Fremde Quelle abfragen
+
+```python
+from python_service_kit.clock import SystemClock
+from python_service_kit.http_client import HttpRequest, send
+from python_service_kit.worker import Worker
+
+
+def collect() -> float:
+    answer = send(HttpRequest(address=settings.source_url, headers={"User-Agent": "Shop/1.4"}))
+    ...
+    return 3600.0  # so viele Sekunden, bis wieder etwas zu tun ist
+
+
+worker = Worker(collect, SystemClock(), name="collector", expected=(DatabaseError,))
+worker.start()  # beim Start des Service; `worker.stop()` am Ende, auch mitten im Warten
+```
+
+- `send` fragt genau einmal, folgt keiner Umleitung und liefert jeden Status als Antwort. Es wirft `OSError` oder `HTTPException`, wenn die Antwort zu lange
+  dauert (`patience`, 30 Sekunden), zu groß ist (`largest_body`, 20 MB) oder abbricht.
+- `answer.advised_wait(now)` nennt die Frist aus `Retry-After`. Tempo und Pausen gegenüber der Quelle legt der Service selbst fest.
+- Ein Fehler beendet den Thread nie; nach einer Minute geht es weiter. Die aus `expected` stehen als Warnung im Log, andere als Fehler.
+- Im Test ersetzt eine gestellte Uhr die echte; sie braucht nur `now`, `monotonic` und `wait` (`Clock`).
+
 ### Cache
 
 Mit dem Zusatz `python-service-kit[cache]` merkt sich ein Service, was er bei einer fremden Quelle geholt hat, in Redis:
@@ -467,7 +492,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.12.1",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.13.0",
 ]
 ```
 
