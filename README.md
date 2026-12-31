@@ -216,7 +216,7 @@ with database.transaction() as session:  # am Ende bestätigt, bei einer Ausnahm
 | Aufruf | Was |
 |---|---|
 | `open_database(url, max_size=10)` | die Verbindungen des Service; vor jeder Ausgabe gefragt, eine verstummte wird ersetzt. Ohne Antwort scheitert die Anfrage mit einem Fehler aus `UNAVAILABLE`, bei PostgreSQL auch jede Abfrage nach 3 Sekunden |
-| `answers(url)` | ob die Datenbank antwortet, nach spätestens 3 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
+| `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
 | `migrate(url, Path("migrations"))` | jede neue Migration von Alembic in der Reihenfolge ihrer Kette, je eine Transaktion; liefert ihre Kennungen. Scheitert eine, bleibt von ihr nichts, und `MigrationFailed` nennt sie |
 | `UtcDateTime` | Spaltentyp für Zeitpunkte: nimmt nur welche mit Zeitzone und liefert immer UTC. Mit `type_annotation_map = COLUMN_TYPES` in der Basisklasse der Tabellen gilt er für jedes `Mapped[datetime]` |
 | `DatabaseError` | was ein Ablauf fängt, wenn die Datenbank scheitert, egal woran |

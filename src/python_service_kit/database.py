@@ -32,6 +32,8 @@ type Transaction = Session
 TIME_LIMIT = timedelta(seconds=3)
 # Für die Abfragen einer Migration: Bei PostgreSQL heißt null „ohne Grenze“.
 NO_LIMIT = timedelta(0)
+# So lange darf die Prüfung der Gesundheit insgesamt dauern, Verbinden und Antwort zusammen.
+HEALTH_LIMIT = timedelta(seconds=4)
 # Womit eine Anfrage scheitert, solange die Datenbank nicht antwortet.
 UNAVAILABLE = (OperationalError, NoFreeConnection)
 # Was ein Ablauf fängt, wenn die Datenbank scheitert, egal woran.
@@ -110,12 +112,12 @@ def open_database(url: str, max_size: int = 10) -> Database:
 
 
 def answers(url: str) -> bool:
-    """Ob die Datenbank innerhalb von `TIME_LIMIT` antwortet, geprüft mit einer eigenen, frischen
+    """Ob die Datenbank innerhalb von `HEALTH_LIMIT` antwortet, geprüft mit einer eigenen, frischen
     Verbindung.
     """
     dialect, arguments, options = _way_to(url)
     try:
-        _connect(dialect, arguments, _limited(dialect, options, TIME_LIMIT)).close()
+        _connect(dialect, arguments, _limited(dialect, options, TIME_LIMIT), HEALTH_LIMIT).close()
     except dialect.loaded_dbapi.Error:
         return False
     return True
@@ -160,8 +162,10 @@ def _limited(dialect: Dialect, options: Mapping[str, Any], query_limit: timedelt
     }
 
 
-def _connect(dialect: Dialect, arguments: Sequence[Any], options: Mapping[str, Any]) -> DBAPIConnection:
-    """Eine neue Verbindung, die innerhalb von `TIME_LIMIT` geantwortet hat."""
+def _connect(
+    dialect: Dialect, arguments: Sequence[Any], options: Mapping[str, Any], limit: timedelta = TIME_LIMIT
+) -> DBAPIConnection:
+    """Eine neue Verbindung, die innerhalb von `limit` geantwortet hat."""
     opened: list[DBAPIConnection] = []
 
     def connect_and_ask() -> None:
@@ -173,7 +177,7 @@ def _connect(dialect: Dialect, arguments: Sequence[Any], options: Mapping[str, A
             connection.close()
 
     try:
-        _in_time(connect_and_ask, discard)
+        _in_time(connect_and_ask, discard, limit)
     except TimeoutError as error:
         raise dialect.loaded_dbapi.OperationalError("the database does not answer") from error
     except dialect.loaded_dbapi.Error:
@@ -192,8 +196,10 @@ def _check(dialect: Dialect, connection: DBAPIConnection, *_: object) -> None:
         raise DisconnectionError("the database does not answer") from error
 
 
-def _in_time(action: Callable[[], object], give_up: Callable[[], None] = lambda: None) -> None:
-    """Führt die Aktion höchstens `TIME_LIMIT` lang aus, sonst `TimeoutError`.
+def _in_time(
+    action: Callable[[], object], give_up: Callable[[], None] = lambda: None, limit: timedelta = TIME_LIMIT
+) -> None:
+    """Führt die Aktion höchstens `limit` lang aus, sonst `TimeoutError`.
 
     Der eigene Thread begrenzt auch, was sich nicht abbrechen lässt, etwa eine hängende Namensauflösung.
     `give_up` räumt auf, sobald die Zeit um ist, und noch einmal, wenn die Aktion doch noch endet.
@@ -210,7 +216,7 @@ def _in_time(action: Callable[[], object], give_up: Callable[[], None] = lambda:
 
     Thread(target=run, name="database-ping", daemon=True).start()
     try:
-        outcome.result(TIME_LIMIT.total_seconds())
+        outcome.result(limit.total_seconds())
     except TimeoutError:
         give_up()
         outcome.add_done_callback(lambda _: give_up())
