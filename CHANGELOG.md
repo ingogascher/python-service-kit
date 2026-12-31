@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0 — 2026-12-31
+
+- `[database]`: Bei PostgreSQL bricht jede Abfrage nach 3 Sekunden ab, mit einem Fehler aus `UNAVAILABLE`; Migrationen haben keine Grenze. Eine neue
+  Verbindung und das Warten auf eine freie enden nach 3 statt 4 Sekunden. `connect_timeout` in der Adresse hat keine Wirkung mehr und kann entfallen.
+  `PING_TIMEOUT` heißt jetzt `TIME_LIMIT`.
+
 ## 0.13.0 — 2026-12-30
 
 Für Services, die eine fremde Quelle regelmäßig abfragen:

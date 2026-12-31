@@ -29,14 +29,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.13.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.14.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.13.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.14.0",
 ]
 ```
 
@@ -215,15 +215,19 @@ with database.transaction() as session:  # am Ende bestätigt, bei einer Ausnahm
 
 | Aufruf | Was |
 |---|---|
-| `open_database(url, max_size=10)` | die Verbindungen des Service; vor jeder Ausgabe gefragt, eine verstummte wird ersetzt. Ohne Antwort scheitert die Anfrage nach wenigen Sekunden mit einem Fehler aus `UNAVAILABLE` |
-| `answers(url)` | ob die Datenbank antwortet, nach spätestens 4 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
+| `open_database(url, max_size=10)` | die Verbindungen des Service; vor jeder Ausgabe gefragt, eine verstummte wird ersetzt. Ohne Antwort scheitert die Anfrage mit einem Fehler aus `UNAVAILABLE`, bei PostgreSQL auch jede Abfrage nach 3 Sekunden |
+| `answers(url)` | ob die Datenbank antwortet, nach spätestens 3 Sekunden für Verbinden und Abfrage zusammen; für `health_router(lambda: answers(url))` |
 | `migrate(url, Path("migrations"))` | jede neue Migration von Alembic in der Reihenfolge ihrer Kette, je eine Transaktion; liefert ihre Kennungen. Scheitert eine, bleibt von ihr nichts, und `MigrationFailed` nennt sie |
 | `UtcDateTime` | Spaltentyp für Zeitpunkte: nimmt nur welche mit Zeitzone und liefert immer UTC. Mit `type_annotation_map = COLUMN_TYPES` in der Basisklasse der Tabellen gilt er für jedes `Mapped[datetime]` |
 | `DatabaseError` | was ein Ablauf fängt, wenn die Datenbank scheitert, egal woran |
 | `Transaction` | der Typ von `session`, damit nur Repositories SQLAlchemy einbinden |
 
-**Zeitgrenzen des Treibers** stehen in der Adresse. Mit ihnen endet auch eine laufende Abfrage, wenn die Leitung abbricht:
-`postgresql://…/shop?connect_timeout=4&tcp_user_timeout=10000&keepalives_idle=5&keepalives_interval=5&keepalives_count=2`.
+**Drei Sekunden, fest.** Bei PostgreSQL bricht jede Abfrage nach 3 Sekunden ab, das Warten auf eine Sperre zählt mit; von ihrer Transaktion bleibt nichts.
+Bei jeder Datenbank gilt dieselbe Zeit für eine neue Verbindung und für das Warten auf eine freie. Die Adresse kann das nicht ändern. Nur die Abfragen einer
+Migration haben keine Grenze.
+
+**Bricht die Leitung ab,** endet eine laufende Abfrage mit diesen Angaben in der Adresse:
+`postgresql://…/shop?tcp_user_timeout=10000&keepalives_idle=5&keepalives_interval=5&keepalives_count=2`.
 
 **Fehler nennen keine Werte,** weder im Log noch im Trace des Service: Von jeder Meldung der Datenbank bleibt die erste Zeile. PostgreSQL schreibt
 die Werte auch in sein eigenes Log; mit `-c log_error_verbosity=terse` im Befehl seines Containers nicht. Ausnahme: Lässt sich ein Wert nicht umwandeln, steht er schon in der ersten
@@ -492,7 +496,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.13.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.14.0",
 ]
 ```
 

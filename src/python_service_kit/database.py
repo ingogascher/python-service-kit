@@ -27,7 +27,11 @@ from python_service_kit.migrations import BrokenChain, read_chain
 # Die laufende Transaktion: Ein Ablauf reicht sie an Repositories und `outbox.add` weiter.
 type Transaction = Session
 
-PING_TIMEOUT = timedelta(seconds=4)
+# So lange darf jeder Schritt mit der Datenbank dauern: eine Abfrage, eine neue Verbindung, das Warten auf
+# eine freie.
+TIME_LIMIT = timedelta(seconds=3)
+# Für die Abfragen einer Migration: Bei PostgreSQL heißt null „ohne Grenze“.
+NO_LIMIT = timedelta(0)
 # Womit eine Anfrage scheitert, solange die Datenbank nicht antwortet.
 UNAVAILABLE = (OperationalError, NoFreeConnection)
 # Was ein Ablauf fängt, wenn die Datenbank scheitert, egal woran.
@@ -86,7 +90,8 @@ def open_database(url: str, max_size: int = 10) -> Database:
     Datenbank.
 
     Vor jeder Ausgabe wird eine Verbindung gefragt. Antwortet sie nicht, ersetzt sie eine neue, und antwortet
-    auch die nicht, scheitert die Anfrage mit einem Fehler aus `UNAVAILABLE`.
+    auch die nicht, scheitert die Anfrage mit einem Fehler aus `UNAVAILABLE`. Bei PostgreSQL ebenso eine
+    Abfrage nach `TIME_LIMIT`, das Warten auf eine Sperre zählt mit; die Adresse kann das nicht ändern.
 
     Der Text eines Fehlers nennt die Werte der Abfrage nicht: Er steht im Log und im Trace.
     """
@@ -96,21 +101,21 @@ def open_database(url: str, max_size: int = 10) -> Database:
         poolclass=QueuePool,
         pool_size=max_size,
         max_overflow=0,
-        pool_timeout=PING_TIMEOUT.total_seconds(),
+        pool_timeout=TIME_LIMIT.total_seconds(),
         hide_parameters=True,
     )
-    event.listen(engine, "do_connect", _connect_in_time)
+    event.listen(engine, "do_connect", partial(_connect_in_time, TIME_LIMIT))
     event.listen(engine, "checkout", partial(_check, engine.dialect))
     return Database(engine)
 
 
 def answers(url: str) -> bool:
-    """Ob die Datenbank innerhalb von `PING_TIMEOUT` antwortet, geprüft mit einer eigenen, frischen
+    """Ob die Datenbank innerhalb von `TIME_LIMIT` antwortet, geprüft mit einer eigenen, frischen
     Verbindung.
     """
     dialect, arguments, options = _way_to(url)
     try:
-        _connect(dialect, arguments, options).close()
+        _connect(dialect, arguments, _limited(dialect, options, TIME_LIMIT)).close()
     except dialect.loaded_dbapi.Error:
         return False
     return True
@@ -135,13 +140,27 @@ def _way_to(url: str) -> tuple[Dialect, Sequence[Any], Mapping[str, Any]]:
 
 
 def _connect_in_time(
-    dialect: Dialect, _: object, arguments: list[Any], options: dict[str, Any]
+    query_limit: timedelta, dialect: Dialect, _: object, arguments: list[Any], options: dict[str, Any]
 ) -> DBAPIConnection:
-    return _connect(dialect, arguments, options)
+    return _connect(dialect, arguments, _limited(dialect, options, query_limit))
+
+
+def _limited(dialect: Dialect, options: Mapping[str, Any], query_limit: timedelta) -> dict[str, Any]:
+    """Dieselben Angaben mit den Grenzen des Kits; sie gehen denen der Adresse vor.
+
+    Nur PostgreSQL kennt sie. Von mehreren gleichen Angaben in `options` gilt dort die letzte.
+    """
+    if dialect.name != "postgresql":
+        return dict(options)
+    milliseconds = int(query_limit.total_seconds() * 1000)
+    return dict(options) | {
+        "connect_timeout": int(TIME_LIMIT.total_seconds()),
+        "options": f"{options.get('options', '')} -c statement_timeout={milliseconds}".strip(),
+    }
 
 
 def _connect(dialect: Dialect, arguments: Sequence[Any], options: Mapping[str, Any]) -> DBAPIConnection:
-    """Eine neue Verbindung, die innerhalb von `PING_TIMEOUT` geantwortet hat."""
+    """Eine neue Verbindung, die innerhalb von `TIME_LIMIT` geantwortet hat."""
     opened: list[DBAPIConnection] = []
 
     def connect_and_ask() -> None:
@@ -173,7 +192,7 @@ def _check(dialect: Dialect, connection: DBAPIConnection, *_: object) -> None:
 
 
 def _in_time(action: Callable[[], object], give_up: Callable[[], None] = lambda: None) -> None:
-    """Führt die Aktion höchstens `PING_TIMEOUT` lang aus, sonst `TimeoutError`.
+    """Führt die Aktion höchstens `TIME_LIMIT` lang aus, sonst `TimeoutError`.
 
     Der eigene Thread begrenzt auch, was sich nicht abbrechen lässt, etwa eine hängende Namensauflösung.
     `give_up` räumt auf, sobald die Zeit um ist, und noch einmal, wenn die Aktion doch noch endet.
@@ -190,7 +209,7 @@ def _in_time(action: Callable[[], object], give_up: Callable[[], None] = lambda:
 
     Thread(target=run, name="database-ping", daemon=True).start()
     try:
-        outcome.result(PING_TIMEOUT.total_seconds())
+        outcome.result(TIME_LIMIT.total_seconds())
     except TimeoutError:
         give_up()
         outcome.add_done_callback(lambda _: give_up())
@@ -207,7 +226,7 @@ def migrate(url: str, directory: Path) -> list[str]:
     except BrokenChain as error:
         raise MigrationFailed(str(error)) from error
     engine = sqlalchemy.create_engine(url, poolclass=NullPool, hide_parameters=True)
-    event.listen(engine, "do_connect", _connect_in_time)
+    event.listen(engine, "do_connect", partial(_connect_in_time, NO_LIMIT))
     begun: list[str] = []
 
     def steps(applied: Sequence[str], _: MigrationContext) -> Iterator[RevisionStep]:
