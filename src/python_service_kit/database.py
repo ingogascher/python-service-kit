@@ -149,6 +149,7 @@ def _limited(dialect: Dialect, options: Mapping[str, Any], query_limit: timedelt
     """Dieselben Angaben mit den Grenzen des Kits; sie gehen denen der Adresse vor.
 
     Nur PostgreSQL kennt sie. Von mehreren gleichen Angaben in `options` gilt dort die letzte.
+    `connect_timeout` beendet auch den Thread, den `_in_time` nach der Zeit aufgibt.
     """
     if dialect.name != "postgresql":
         return dict(options)

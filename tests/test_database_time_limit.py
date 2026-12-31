@@ -1,13 +1,14 @@
 """Abfragen und Verbindungsaufbau brechen nach drei Sekunden ab, Migrationen dürfen länger dauern (054)."""
 
 import socket
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event
 from time import monotonic
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import NullPool, create_engine, make_url, select, update
@@ -51,19 +52,28 @@ def test_tc_054_001_given_a_locked_row_when_a_request_changes_it_then_503_after_
         assert rows(url, select(NoteRow.id)) == [("locked",)]
 
 
-def test_tc_054_002_given_a_silent_server_when_asking_then_unavailable_after_three_seconds() -> None:
+@pytest.mark.parametrize(
+    "use",
+    [
+        pytest.param(lambda address, _: ask_once(address), id="a query"),
+        pytest.param(migrate, id="the migrations"),
+    ],
+)
+def test_tc_054_002_given_a_silent_server_when_asking_then_unavailable_after_three_seconds(
+    use: Callable[[str, Path], object], tmp_path: Path
+) -> None:
     # given
     with socket.create_server(("127.0.0.1", 0)) as silent:
         address = f"postgresql://test:test@127.0.0.1:{silent.getsockname()[1]}/test?connect_timeout=10"
-        with closing(open_database(address)) as database:
-            begin = monotonic()
+        (tmp_path / "1_slow.py").write_text(SLOW_MIGRATION)
+        begin = monotonic()
 
-            # when
-            failure = raised(lambda: ask(database))
+        # when
+        failure = raised(lambda: use(address, tmp_path))
 
-            # then
-            assert isinstance(failure, UNAVAILABLE)
-            assert 3 <= monotonic() - begin < 3.8
+        # then
+        assert isinstance(failure, UNAVAILABLE)
+        assert 3 <= monotonic() - begin < 3.8
 
 
 @only_postgres
@@ -122,7 +132,7 @@ def notes_app(database: Database) -> FastAPI:
     return app
 
 
-def ask(database: Database) -> None:
+def ask_once(url: str) -> None:
     """Eine Transaktion, die mit einer Abfrage beginnt."""
-    with database.transaction() as session:
+    with closing(open_database(url)) as database, database.transaction() as session:
         session.execute(select(1))
