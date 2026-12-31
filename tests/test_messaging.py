@@ -565,7 +565,8 @@ def test_tc_003_018_given_a_receiving_service_when_the_connection_breaks_then_an
         meanwhile = client.get("/notes").status_code
         proxy.restore()
         publish(BODY, "after")
-        arrived = wait_until(lambda: len(received) == 2)
+        # Reißt die Verbindung vor der Bestätigung ab, kommt "before" noch einmal.
+        arrived = wait_until(lambda: received[-1].id == "after")
 
     # then
     assert meanwhile == 200
