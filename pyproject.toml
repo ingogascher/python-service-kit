@@ -35,7 +35,7 @@ overview = ["alembic>=1.20.1", "fastapi>=0.168.4", "pyyaml>=6.0.5", "sqlalchemy>
 # FastAPI-Abhängigkeit (Starlettes TestClient nutzt httpx2), pyyaml für die Übersicht, psycopg für die Tests gegen PostgreSQL.
 [dependency-groups]
 dev = [
-    "fastapi==0.168.4",
+    "fastapi==0.168.5",
     "httpx2==2.18.2",
     "sqlalchemy[asyncio]==2.1.10",
     "alembic==1.20.1",
