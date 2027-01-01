@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.0 — 2027-01-01
+
+- `sentences`: `beginning` liefert den Anfang eines deutschen Textes in ganzen Sätzen; „Am 14. Januar“ und „St. Ingbert“ beenden keinen.
+
 ## 0.15.0 — 2027-01-01
 
 - `http_client`: Ohne `User-Agent` in `headers` schickt `send` keinen mehr. Bisher ging dann der Name der Bibliothek hinaus (`Python-urllib/…`), den viele

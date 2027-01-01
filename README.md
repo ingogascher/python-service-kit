@@ -15,6 +15,7 @@ Lizenz: MIT (`LICENSE`).
 | Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
 | Sprachmodell über das Gateway des Projekts fragen | `language_model` | keiner |
 | Fremde Quellen regelmäßig abfragen: stellbare Uhr, eine Anfrage mit Grenzen, Thread im Hintergrund | `clock`, `http_client`, `worker` | keiner |
+| Anfang eines deutschen Textes in ganzen Sätzen | `sentences` | keiner |
 | Regeln für den Datenbankzugriff im Gate | `policy`, `database-rules.toml` | keiner |
 | Prüfung gegen das Vertrags-Repo in Tests, Ersatz für andere Services | `contracts`, `fake_service` | `[contracts]` |
 | Tokens für Testpersonen | `testing_tokens` | keiner |
@@ -29,14 +30,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.15.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.16.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.15.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.16.0",
 ]
 ```
 
@@ -497,7 +498,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.15.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.16.0",
 ]
 ```
 
