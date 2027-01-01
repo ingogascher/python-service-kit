@@ -19,7 +19,7 @@ class Source(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 — Name vorgegeben von http.server
         self.send_response({"/moved": 302, "/unchanged": 304, "/busy": 429}.get(self.path, 200))
         self.send_header("Location", "http://[unreadable/")
-        self.send_header("X-Asked-By", self.headers["User-Agent"])
+        self.send_header("X-Asked-By", self.headers.get("User-Agent", "nobody"))
         if self.path in {"/broken-off", "/unchanged"}:
             self.send_header("Content-Length", "100")
         self.end_headers()
@@ -65,6 +65,17 @@ def test_given_a_source_when_asked_then_its_answer(
     # then
     assert (answer.status, answer.body) == expected
     assert body or answer.headers["x-asked-by"] == "test"
+
+
+def test_given_no_user_agent_when_asked_then_the_source_gets_none(source: str) -> None:
+    # given
+    request = HttpRequest(address=source + "/")
+
+    # when
+    answer = send(request)
+
+    # then
+    assert answer.headers["x-asked-by"] == "nobody"
 
 
 @pytest.mark.parametrize(
