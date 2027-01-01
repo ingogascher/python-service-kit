@@ -17,9 +17,9 @@ _SECONDS = re.compile(r"[0-9]{1,8}")
 
 
 class HttpRequest(BaseModel, frozen=True):
-    """Was hinausgeht: mit `body` ein POST, sonst ein GET. `patience` sind die Sekunden für die ganze Antwort;
-    verstummt die Quelle mittendrin, kann es doppelt so lange dauern. `largest_body` ist ihre höchste Größe in
-    Bytes, wie sie übertragen wird.
+    """Was hinausgeht: mit `body` ein POST, sonst ein GET; ohne `User-Agent` in `headers` geht keiner hinaus.
+    `patience` sind die Sekunden für die ganze Antwort; verstummt die Quelle mittendrin, kann es doppelt so
+    lange dauern. `largest_body` ist ihre höchste Größe in Bytes, wie sie übertragen wird.
     """
 
     address: str
@@ -53,6 +53,8 @@ def _opener() -> urllib.request.OpenerDirector:
     genannte Adresse.
     """
     opener = urllib.request.OpenerDirector()
+    # Sonst trüge urllib seinen eigenen Namen als `User-Agent` ein.
+    opener.addheaders = []
     for handler in (
         urllib.request.ProxyHandler(),
         urllib.request.HTTPHandler(),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.0 — 2027-01-01
+
+- `http_client`: Ohne `User-Agent` in `headers` schickt `send` keinen mehr. Bisher ging dann der Name der Bibliothek hinaus (`Python-urllib/…`), den viele
+  Seiten pauschal ablehnen.
+
 ## 0.14.0 — 2026-12-31
 
 - `[database]`: Bei PostgreSQL bricht jede Abfrage nach 3 Sekunden ab, mit einem Fehler aus `UNAVAILABLE`; Migrationen haben keine Grenze. Eine neue

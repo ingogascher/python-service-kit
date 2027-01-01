@@ -362,6 +362,7 @@ worker.start()  # beim Start des Service; `worker.stop()` am Ende, auch mitten i
 
 - `send` fragt genau einmal, folgt keiner Umleitung und liefert jeden Status als Antwort. Es wirft `OSError` oder `HTTPException`, wenn die Antwort zu lange
   dauert (`patience`, 30 Sekunden), zu groß ist (`largest_body`, 20 MB) oder abbricht.
+- Ohne `User-Agent` in `headers` geht keiner hinaus, auch nicht der Name der Bibliothek.
 - `answer.advised_wait(now)` nennt die Frist aus `Retry-After`. Tempo und Pausen gegenüber der Quelle legt der Service selbst fest.
 - Ein Fehler beendet den Thread nie; nach einer Minute geht es weiter. Die aus `expected` stehen als Warnung im Log, andere als Fehler.
 - Im Test ersetzt eine gestellte Uhr die echte; sie braucht nur `now`, `monotonic` und `wait` (`Clock`).
