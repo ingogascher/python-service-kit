@@ -20,7 +20,8 @@ from tests.support import result_of, serving
 QUESTION = Question(level="light", instruction="Wähle das Thema.", text="Rüssel", answer_schema={})
 NOWHERE = "http://127.0.0.1:1"
 # Länger, als die Anfrage wartet.
-SLOW = 0.3
+PATIENCE = 1.0
+SLOW = 1.5
 
 
 class RecordingClock(SystemClock):
@@ -108,7 +109,7 @@ def test_tc_070_001_given_a_system_when_it_is_asked_then_so_many_attempts(
         attempts = Attempts(clock)
 
         # when
-        answer = attempts.send("source", HttpRequest(address=address, patience=SLOW / 2))
+        answer = attempts.send("source", HttpRequest(address=address, patience=PATIENCE))
 
     # then
     assert (answer.status, clock.waited, system.asked) == (status, waited, len(waited) + 1)
