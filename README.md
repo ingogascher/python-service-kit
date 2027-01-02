@@ -15,6 +15,7 @@ Lizenz: MIT (`LICENSE`).
 | Events über RabbitMQ | `messaging` | `[messaging]`, mit Outbox dazu `[database]` |
 | Sprachmodell über das Gateway des Projekts fragen | `language_model` | keiner |
 | Fremde Quellen regelmäßig abfragen: stellbare Uhr, eine Anfrage mit Grenzen, Thread im Hintergrund | `clock`, `http_client`, `worker` | keiner |
+| Noch zweimal fragen, wenn ein anderes System nicht erreichbar ist | `attempts` | keiner |
 | Anfang eines deutschen Textes in ganzen Sätzen | `sentences` | keiner |
 | Regeln für den Datenbankzugriff im Gate | `policy`, `database-rules.toml` | keiner |
 | Prüfung gegen das Vertrags-Repo in Tests, Ersatz für andere Services | `contracts`, `fake_service` | `[contracts]` |
@@ -30,14 +31,14 @@ Das Paket liegt nicht auf PyPI; ein Service holt es per uv direkt aus dem Git-Re
 dem Zusatz `fastapi` kommt FastAPI für die FastAPI-Abhängigkeiten mit; ohne ihn nur PyJWT (mit Kryptografie) und Pydantic:
 
 ```sh
-uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.16.0"
+uv add "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.17.0"
 ```
 
 Das schreibt in `pyproject.toml`:
 
 ```toml
 dependencies = [
-    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.16.0",
+    "python-service-kit[fastapi] @ git+https://github.com/ingogascher/python-service-kit.git@v0.17.0",
 ]
 ```
 
@@ -365,6 +366,9 @@ worker.start()  # beim Start des Service; `worker.stop()` am Ende, auch mitten i
   dauert (`patience`, 30 Sekunden), zu groß ist (`largest_body`, 20 MB) oder abbricht.
 - Ohne `User-Agent` in `headers` geht keiner hinaus, auch nicht der Name der Bibliothek.
 - `answer.advised_wait(now)` nennt die Frist aus `Retry-After`. Tempo und Pausen gegenüber der Quelle legt der Service selbst fest.
+- `Attempts(clock).send("source", request)` fragt nach 10 und nach weiteren 20 Sekunden noch einmal, wenn keine ganze Antwort kommt oder ein Status ab 500, außer
+  mit `Retry-After`. War ein System dreimal nicht zu erreichen, gibt es bis `begin()`, dem nächsten Lauf, nur noch einen Versuch je Frage. Nur für Arbeit,
+  auf die niemand wartet; `LanguageModel(address, attempts)` hält sich an dieselbe Regel.
 - Ein Fehler beendet den Thread nie; nach einer Minute geht es weiter. Die aus `expected` stehen als Warnung im Log, andere als Fehler.
 - Im Test ersetzt eine gestellte Uhr die echte; sie braucht nur `now`, `monotonic` und `wait` (`Clock`).
 
@@ -498,7 +502,7 @@ Der Zusatz `overview` gehört zu den Werkzeugen des Service, nicht in sein Laufz
 ```toml
 [project.optional-dependencies]
 dev = [
-    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.16.0",
+    "python-service-kit[overview] @ git+https://github.com/ingogascher/python-service-kit.git@v0.17.0",
 ]
 ```
 

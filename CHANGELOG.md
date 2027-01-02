@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.0 — 2027-01-02
+
+- `attempts`: `Attempts` fragt ein System, das nicht erreichbar ist, nach 10 und nach weiteren 20 Sekunden noch einmal; jeder weitere Versuch steht im Log.
+- `language_model`: `LanguageModel` nimmt `attempts` an und wiederholt dann bei einem Ausfall. Ohne sie fragt es wie bisher einmal.
+
 ## 0.16.0 — 2027-01-01
 
 - `sentences`: `beginning` liefert den Anfang eines deutschen Textes in ganzen Sätzen; „Am 14. Januar“ und „St. Ingbert“ beenden keinen.
